@@ -32,6 +32,7 @@
         }
       ],
       "icon": "desktop/icon.png",
+      "signAndEditExecutable": false,
       "artifactName": "星河音乐-${version}-win-x64.${ext}"
     },
     "nsis": {
