@@ -1,0 +1,31 @@
+name: 构建 Windows exe (x64)
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 安装依赖
+        run: npm install
+
+      - name: 打包 Windows x64
+        run: npm run build:win
+
+      - name: 上传安装包
+        uses: actions/upload-artifact@v4
+        with:
+          name: 星河音乐-windows-x64
+          path: dist/*.exe
+          if-no-files-found: error

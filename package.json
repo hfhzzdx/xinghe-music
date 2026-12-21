@@ -1,0 +1,57 @@
+{
+  "name": "xinghe-music",
+  "version": "1.0.0",
+  "description": "星河音乐 - 支持网易/QQ歌单导入的跨平台音乐客户端",
+  "author": "hfhzzdx",
+  "main": "desktop/main.js",
+  "scripts": {
+    "server": "node server/index.js",
+    "dev": "node server/index.js 8765",
+    "electron": "electron .",
+    "build:win": "electron-builder --win --x64"
+  },
+  "build": {
+    "appId": "com.xinghe.music",
+    "productName": "星河音乐",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "desktop/**/*",
+      "server/**/*",
+      "web/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "desktop/icon.png",
+      "artifactName": "星河音乐-${version}-win-x64.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true
+    },
+    "extraResources": [
+      {
+        "from": "server",
+        "to": "app/server"
+      },
+      {
+        "from": "web",
+        "to": "app/web"
+      }
+    ]
+  },
+  "devDependencies": {
+    "electron": "^28.3.3",
+    "electron-builder": "^24.13.3"
+  }
+}

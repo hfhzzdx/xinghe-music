@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<title>星河音乐 · Xinghe Music</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app" v-cloak :class="{'theme-dark': theme==='dark'}">
+
+  <!-- ============ 左侧图标导航栏 ============ -->
+  <aside class="sidebar">
+    <div class="side-logo" @click="go('search')" title="星河音乐">✦</div>
+    <nav class="side-nav">
+      <div class="side-item" :class="{active:tab==='search'}" @click="go('search')" title="搜索">
+        <span class="si-ico">⌕</span><span class="si-label">搜索</span>
+      </div>
+      <div class="side-item" :class="{active:tab==='hall'}" @click="go('hall')" title="音乐馆">
+        <span class="si-ico">♫</span><span class="si-label">音乐馆</span>
+      </div>
+      <div class="side-item" :class="{active:tab==='rank'}" @click="go('rank')" title="排行榜">
+        <span class="si-ico">▤</span><span class="si-label">排行榜</span>
+      </div>
+      <div class="side-item" :class="{active:tab==='fav'}" @click="go('fav')" title="我的收藏">
+        <span class="si-ico">♡</span><span class="si-label">收藏</span>
+      </div>
+      <div class="side-item" :class="{active:tab==='download'}" @click="go('download')" title="下载管理">
+        <span class="si-ico">⇩</span><span class="si-label">下载</span>
+      </div>
+    </nav>
+    <div class="side-bottom">
+      <div class="side-item" :class="{active:tab==='setting'}" @click="go('setting')" title="设置">
+        <span class="si-ico">⚙</span><span class="si-label">设置</span>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ============ 右侧主区 ============ -->
+  <div class="workspace">
+
+    <!-- 顶部搜索栏 -->
+    <header class="topbar">
+      <div class="search-wrap">
+        <input v-model="keyword" @keyup.enter="doSearch" class="search-input" placeholder="Search for something..." type="search">
+        <span class="search-ico" @click="doSearch">⌕</span>
+      </div>
+      <div class="top-right" v-if="tab==='search'">
+        <div class="seg">
+          <span :class="{on:searchView==='song'}" @click="searchView='song'">歌曲</span>
+          <span :class="{on:searchView==='playlist'}" @click="searchView='playlist'">歌单</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- 主内容滚动区 -->
+    <main class="content" ref="contentEl">
+
+      <!-- ---------- 搜索页 ---------- -->
+      <section v-if="tab==='search'" class="page">
+        <div class="source-tabs">
+          <span v-for="s in sources" :key="s.key" :class="{on:curSource===s.key}" @click="switchSource(s.key)">{{ s.label }}</span>
+          <span class="src-more">聚合大会</span>
+        </div>
+
+        <!-- 未搜索：空状态 + 导入 -->
+        <div v-if="!searched" class="center-hint">
+          <div class="hint-emoji">搜我所想～～ 😊</div>
+          <div class="import-box">
+            <input v-model="shareUrl" @keyup.enter="importShare" class="import-input" placeholder="粘贴网易/QQ 歌单分享链接，导入整个歌单…" type="text">
+            <button class="btn-green" @click="importShare" :disabled="importing">{{ importing?'导入中…':'导入歌单' }}</button>
+          </div>
+          <p class="hint-sub" v-if="importMsg" :class="{err:importErr}">{{ importMsg }}</p>
+        </div>
+
+        <!-- 搜索结果 -->
+        <div v-else>
+          <div class="result-bar">
+            <span class="result-title">“{{ lastKeyword }}” 的搜索结果</span>
+            <span class="result-count" v-if="searchView==='song'">{{ searchResults.length }} 首</span>
+          </div>
+          <song-table v-if="searchView==='song'"
+            :songs="searchResults" :current="current" :favorites="favorites"
+            @play="playSong" @fav="toggleFav" @download="downloadSong"></song-table>
+          <div v-else class="empty">歌单搜索暂未开放，可在音乐馆浏览精选歌单</div>
+        </div>
+      </section>
+
+      <!-- ---------- 音乐馆 ---------- -->
+      <section v-if="tab==='hall'" class="page">
+        <div class="hall-tabs">
+          <span :class="{on:hallSort==='hot'}" @click="hallSort='hot'; loadPlaylists()">最热</span>
+          <span :class="{on:hallSort==='new'}" @click="hallSort='new'; loadPlaylists()">最新</span>
+          <span class="hall-open" @click="importShare">打开歌单 ▾</span>
+        </div>
+
+        <div class="cat-panel" v-if="showCats">
+          <div class="cat-group" v-for="(items, gname) in categories" :key="gname">
+            <div class="cat-gname">{{ gname }}</div>
+            <div class="cat-tags">
+              <span v-for="c in items" :key="c" class="cat-tag" :class="{on:hallCat===c}" @click="hallCat=c; showCats=false; loadPlaylists()">{{ c }}</span>
+            </div>
+          </div>
+          <div class="cat-group">
+            <div class="cat-gname">当前筛选</div>
+            <div class="cat-tags"><span class="cat-tag on">{{ hallCat }}</span><span class="cat-tag" @click="hallCat='全部'; loadPlaylists()">全部</span></div>
+          </div>
+        </div>
+
+        <div class="hall-toolbar">
+          <button class="cat-toggle" @click="showCats=!showCats">{{ showCats?'收起分类':'分类筛选 ▾' }} · {{ hallCat }}</button>
+        </div>
+
+        <div class="pl-grid">
+          <div class="pl-card" v-for="pl in hallPlaylists" :key="pl.id" @click="openPlaylist(pl)">
+            <div class="pl-cover-wrap">
+              <img :src="proxyImg(pl.cover)" v-if="pl.cover" class="pl-cover" alt="" loading="lazy">
+              <div class="pl-cover-ph" v-else>♫</div>
+              <span class="pl-playcount">▷ {{ fmtCount(pl.playCount) }}</span>
+            </div>
+            <div class="pl-title">{{ pl.name }}</div>
+            <div class="pl-meta">{{ pl.creator || '星河音乐' }} · {{ pl.trackCount }} 首</div>
+          </div>
+          <div v-if="!hallPlaylists.length" class="empty">加载中或暂无歌单…</div>
+        </div>
+      </section>
+
+      <!-- ---------- 排行榜 ---------- -->
+      <section v-if="tab==='rank'" class="page rank-page">
+        <div class="rank-list">
+          <div class="rank-item" :class="{on:curRank && curRank.id===r.id}" v-for="r in ranks" :key="r.id" @click="openRank(r)">
+            {{ r.name }}
+          </div>
+          <div v-if="!ranks.length" class="empty-small">加载榜单中…</div>
+        </div>
+        <div class="rank-detail">
+          <div class="rank-head" v-if="curRank">
+            <img :src="proxyImg(curRank.cover)" v-if="curRank.cover" class="rank-cover" alt="">
+            <div>
+              <div class="rank-title">{{ curRank.name }}</div>
+              <div class="rank-update">{{ curRank.updateFrequency || '每日更新' }}</div>
+            </div>
+            <button class="btn-green" @click="playSong(rankSongs[0], rankSongs)" v-if="rankSongs.length">播放全部</button>
+          </div>
+          <song-table v-if="rankSongs.length"
+            :songs="rankSongs" :current="current" :favorites="favorites"
+            @play="playSong" @fav="toggleFav" @download="downloadSong"></song-table>
+          <div v-else class="empty">选择一个榜单查看曲目</div>
+        </div>
+      </section>
+
+      <!-- ---------- 收藏 ---------- -->
+      <section v-if="tab==='fav'" class="page fav-page">
+        <div class="fav-side">
+          <div class="fav-group-title">我的列表</div>
+          <div class="fav-row" @click="favView='trial'">▸ 试听列表</div>
+          <div class="fav-row" :class="{on:favView==='saved'}" @click="favView='saved'">▸ 我的歌单 <span class="fav-num">{{ savedPlaylists.length }}</span></div>
+          <div class="fav-group-title" style="margin-top:16px">我的收藏</div>
+          <div class="fav-row" :class="{on:favView==='fav'}" @click="favView='fav'">▸ 我喜欢的音乐 <span class="fav-num">{{ favorites.length }}</span></div>
+        </div>
+        <div class="fav-main">
+          <template v-if="favView==='fav'">
+            <div class="result-bar"><span class="result-title">我喜欢的音乐</span><span class="result-count">{{ favorites.length }} 首</span></div>
+            <song-table :songs="favorites" :current="current" :favorites="favorites" @play="playSong" @fav="toggleFav" @download="downloadSong"></song-table>
+            <div v-if="!favorites.length" class="empty">还没有收藏歌曲，点击歌曲右侧 ♡ 收藏</div>
+          </template>
+          <template v-else-if="favView==='saved'">
+            <div class="result-bar"><span class="result-title">我的歌单</span></div>
+            <div class="saved-list">
+              <div class="saved-item" v-for="pl in savedPlaylists" :key="pl.id" @click="loadSaved(pl)">
+                <img :src="proxyImg(pl.cover)" v-if="pl.cover" class="saved-cover" alt="">
+                <div class="saved-cover-ph" v-else>♫</div>
+                <span class="saved-name">{{ pl.name }}</span>
+                <span class="saved-meta">{{ pl.songs.length }} 首</span>
+                <button class="del-btn" @click.stop="delSaved(pl.id)">✕</button>
+              </div>
+              <div v-if="!savedPlaylists.length" class="empty">还没有保存的歌单，导入歌单后点「收藏」即可保存</div>
+            </div>
+          </template>
+          <template v-else>
+            <div class="result-bar"><span class="result-title">试听列表</span><span class="result-count">{{ queue.length }} 首</span></div>
+            <song-table :songs="queue" :current="current" :favorites="favorites" @play="playSong" @fav="toggleFav" @download="downloadSong"></song-table>
+            <div v-if="!queue.length" class="empty">播放的歌曲会出现在这里</div>
+          </template>
+        </div>
+      </section>
+
+      <!-- ---------- 下载管理 ---------- -->
+      <section v-if="tab==='download'" class="page">
+        <div class="dl-tabs">
+          <span :class="{on:dlFilter==='all'}" @click="dlFilter='all'">所有任务</span>
+          <span :class="{on:dlFilter==='downloading'}" @click="dlFilter='downloading'">正在下载</span>
+          <span :class="{on:dlFilter==='done'}" @click="dlFilter='done'">下载完成</span>
+        </div>
+        <div class="dl-table-head"><span>#</span><span>歌曲名</span><span>艺术家</span><span>品质</span><span>状态</span><span>操作</span></div>
+        <div class="dl-row" v-for="(d,i) in filteredDownloads" :key="d.key">
+          <span>{{ i+1 }}</span><span>{{ d.name }}</span><span>{{ d.artists }}</span>
+          <span class="dl-q">{{ d.quality }}</span><span :class="['dl-status', d.status]">{{ d.statusText }}</span>
+          <span><a :href="d.href" v-if="d.href" class="dl-link" download>重新下载</a><span v-else>—</span></span>
+        </div>
+        <div class="center-hint" v-if="!filteredDownloads.length">
+          <div class="hint-emoji small">列表竟然是空的…</div>
+          <p class="hint-sub">在歌曲列表点 ⇩ 下载歌曲</p>
+        </div>
+      </section>
+
+      <!-- ---------- 设置 ---------- -->
+      <section v-if="tab==='setting'" class="page setting-page">
+        <div class="set-menu">
+          <div class="set-group" v-for="g in settingGroups" :key="g.title">
+            <div class="set-gtitle">{{ g.title }}</div>
+            <div class="set-item" :class="{on:curSetting===g.key}" v-for="it in g.items" :key="it.key" @click="curSetting=it.key">{{ it.label }}</div>
+          </div>
+        </div>
+        <div class="set-body">
+          <template v-if="curSetting==='basic'">
+            <h3>基本设置</h3>
+            <label class="chk"><input type="checkbox" v-model="showAnim" checked> 显示动画效果</label>
+            <label class="chk"><input type="checkbox" v-model="minToTray" @change="notifyDesktop"> 关闭窗口时不退出软件，最小化到系统托盘</label>
+            <div class="set-subtitle">主题颜色</div>
+            <div class="theme-swatches">
+              <span v-for="t in themes" :key="t.key" class="swatch" :class="[t.key,{on:theme===t.key}]" :style="{background:t.color}" @click="setTheme(t.key)" :title="t.label"></span>
+            </div>
+            <div class="set-subtitle">默认音质</div>
+            <div class="seg quality-seg">
+              <span v-for="qq in ['flac','320k','128k']" :key="qq" :class="{on:quality===qq}" @click="quality=qq; saveCfg()">{{ qq==='flac'?'无损 FLAC':qq==='320k'?'高品 320K':'标准 128K' }}</span>
+            </div>
+          </template>
+          <template v-else-if="curSetting==='source'">
+            <h3>自定义源管理</h3>
+            <p class="set-note">星河音乐内置已实测可用的音源，无需手动导入。音乐搜索与播放链接解析由内置源自动完成。</p>
+            <div class="source-list">
+              <div class="source-card" v-for="s in builtinSources" :key="s.name">
+                <span class="source-dot"></span>
+                <div><div class="source-name">{{ s.name }}</div><div class="source-desc">{{ s.desc }}</div></div>
+                <span class="source-status">✓ {{ s.status }}</span>
+              </div>
+            </div>
+          </template>
+          <template v-else-if="curSetting==='network'">
+            <h3>网络设置</h3>
+            <label class="chk">代理服务地址（桌面端内置，无需修改）</label>
+            <input v-model="serverUrl" class="set-input" placeholder="留空 = 内置代理（同源）">
+            <p class="set-note">Android 端请填写局域网或公网可访问的服务地址，例如 http://192.168.1.10:8765</p>
+            <button class="btn-green" @click="saveSettings">保存并重连</button>
+          </template>
+          <template v-else-if="curSetting==='about'">
+            <h3>关于星河音乐</h3>
+            <div class="about-card">
+              <div class="about-logo">✦</div>
+              <div class="about-name">星河音乐 Xinghe Music</div>
+              <div class="about-ver">v1.0.0 · 跨平台音乐客户端</div>
+              <p>支持网易云音乐歌单/搜索导入、多音源播放链接解析、本地收藏与下载管理。参考落雪音乐客户端架构设计。</p>
+              <p class="about-tip">仅供个人学习研究，请尊重音乐版权，支持正版。</p>
+            </div>
+          </template>
+          <template v-else>
+            <h3>{{ curSettingLabel }}</h3>
+            <p class="set-note">该功能正在完善中。</p>
+          </template>
+        </div>
+      </section>
+
+    </main>
+
+    <!-- ============ 底部播放器条 ============ -->
+    <div class="player" v-if="current">
+      <div class="player-progress" :style="{width:progress+'%'}"></div>
+      <div class="player-seek" @click="onSeekClick" title="点击跳转"></div>
+      <div class="player-body">
+        <img :src="proxyImg(current.pic)" v-if="current.pic" class="player-cover" alt="" @click="showFull=true">
+        <div class="player-cover-ph" v-else @click="showFull=true">♫</div>
+        <div class="player-info" @click="showFull=true">
+          <div class="player-song">{{ current.name }}</div>
+          <div class="player-artist">{{ current.artists }}</div>
+        </div>
+        <div class="player-time">{{ fmtTime(curTime) }} / {{ fmtTime(duration) }}</div>
+        <div class="player-actions">
+          <button class="pa-btn" :class="{on:isFav(current)}" @click="toggleFav(current)" title="收藏">♡</button>
+          <button class="pa-btn" @click="cycleMode" :title="'播放模式：'+modeLabel">{{ modeIcon }}</button>
+          <button class="pa-btn" @click="muted=!muted; applyVolume()" title="音量">{{ muted?'🔇':'🔊' }}</button>
+          <div class="vol-wrap"><input type="range" min="0" max="1" step="0.05" v-model.number="volume" @input="applyVolume"></div>
+        </div>
+        <div class="player-controls">
+          <button @click="prev" title="上一曲">⏮</button>
+          <button class="play-btn" @click="togglePlay" :title="playing?'暂停':'播放'">{{ playing?'⏸':'▶' }}</button>
+          <button @click="next" title="下一曲">⏭</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 全屏播放页 ============ -->
+  <div class="fullscreen" v-if="showFull">
+    <div class="fs-head"><span class="fs-back" @click="showFull=false">‹ 返回</span><span>{{ current && current.name }}</span><span></span></div>
+    <div class="fs-body">
+      <div class="fs-left">
+        <img :src="proxyImg(current.pic)" v-if="current && current.pic" class="fs-cover" alt="">
+        <div class="fs-cover-ph" v-else>♫</div>
+        <div class="fs-lrc-title">歌词</div>
+        <div class="fs-lrc">词曲信息暂未加载<br>—— 星河音乐 ——</div>
+      </div>
+      <div class="fs-right">
+        <div class="fs-song">{{ current && current.name }}</div>
+        <div class="fs-artist">歌手：{{ current && current.artists }}</div>
+        <div class="fs-quality" v-if="resolvedQuality">{{ resolvedQuality }}</div>
+        <input type="range" class="fs-seek" min="0" :max="duration||1" v-model.number="seekVal" @input="onSeek">
+        <div class="fs-times"><span>{{ fmtTime(curTime) }}</span><span>{{ fmtTime(duration) }}</span></div>
+        <div class="fs-controls">
+          <button @click="prev">⏮</button>
+          <button class="fs-play" @click="togglePlay">{{ playing?'⏸':'▶' }}</button>
+          <button @click="next">⏭</button>
+        </div>
+        <div class="fs-extra">
+          <label>音量 <input type="range" min="0" max="1" step="0.05" v-model.number="volume" @input="applyVolume"></label>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 歌单详情弹层 -->
+  <div class="modal-mask" v-if="detailPlaylist" @click.self="detailPlaylist=null">
+    <div class="pl-detail-modal">
+      <div class="pld-head">
+        <img :src="proxyImg(detailPlaylist.cover)" v-if="detailPlaylist.cover" class="pld-cover" alt="">
+        <div class="pld-info">
+          <div class="pld-name">{{ detailPlaylist.name }}</div>
+          <div class="pld-creator">{{ detailPlaylist.creator || '星河音乐' }} · {{ detailPlaylist.songs.length }} 首</div>
+          <div class="pld-desc">{{ detailPlaylist.description }}</div>
+          <div class="pld-actions">
+            <button class="btn-green" @click="playSong(detailPlaylist.songs[0], detailPlaylist.songs)" v-if="detailPlaylist.songs.length">▶ 播放</button>
+            <button class="btn-outline" @click="saveDetailPlaylist">♡ 收藏</button>
+            <button class="btn-outline" @click="detailPlaylist=null">返回</button>
+          </div>
+        </div>
+        <span class="modal-x" @click="detailPlaylist=null">✕</span>
+      </div>
+      <div class="pld-body">
+        <song-table :songs="detailPlaylist.songs" :current="current" :favorites="favorites" @play="playSong" @fav="toggleFav" @download="downloadSong"></song-table>
+      </div>
+    </div>
+  </div>
+
+  <transition name="fade"><div class="toast" v-if="toast">{{ toast }}</div></transition>
+</div>
+
+<script src="vendor/vue.global.prod.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

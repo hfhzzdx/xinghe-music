@@ -1,0 +1,50 @@
+name: 构建安卓 APK (arm64)
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 安装 JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: 安装依赖
+        run: |
+          npm install --no-save @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+
+      - name: 添加安卓平台
+        run: npx cap add android
+
+      - name: 同步 Web 资源
+        run: npx cap sync android
+
+      - name: 配置 arm64 与明文网络
+        run: |
+          cd android
+          python3 ../scripts/patch_android.py
+          chmod +x gradlew
+
+      - name: 构建 APK
+        run: cd android && ./gradlew assembleDebug --no-daemon
+
+      - name: 上传 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: 星河音乐-android-arm64
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
