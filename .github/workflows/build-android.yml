@@ -89,8 +89,8 @@ jobs:
           set -e
           TAG="v${VERSION}"
           mkdir -p release-apks
-          cp android/app/build/outputs/apk/release/app-arm64-v8a-release.apk "release-apks/星河音乐-${VERSION}-android-arm64.apk"
-          cp android/app/build/outputs/apk/release/app-universal-release.apk "release-apks/星河音乐-${VERSION}-android-universal.apk"
+          cp android/app/build/outputs/apk/release/app-arm64-v8a-release.apk "release-apks/XingheMusic-${VERSION}-android-arm64.apk"
+          cp android/app/build/outputs/apk/release/app-universal-release.apk "release-apks/XingheMusic-${VERSION}-android-universal.apk"
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --title "星河音乐 v${VERSION}" --notes "星河音乐 v${VERSION} 自动构建发布：Android 已签名 APK（arm64 / universal），Windows 安装包见资产列表。"
           fi

@@ -72,7 +72,9 @@ Windows 桌面端：
 - 独立安卓仓库：<https://github.com/hfhzzdx/xinghe-music-android/releases>
 - 主仓库 Releases：<https://github.com/hfhzzdx/xinghe-music/releases>
 
-下载 `星河音乐-2.2.0-android-arm64.apk`（arm64，高通8/现代安卓手机通用）或 `universal` 通用包，传到手机安装即可（如提示请允许「安装未知来源应用」）。
+下载 `XingheMusic-2.2.0-android-arm64.apk`（arm64，高通8/现代安卓手机通用）或 `XingheMusic-2.2.0-android-universal.apk` 通用包，传到手机安装即可（如提示请允许「安装未知来源应用」）。
+
+Windows 桌面端安装包：`XingheMusic-2.2.0-win-x64.exe`（73MB，NSIS 安装向导）。
 
 **功能（与桌面端一致，开箱即用）**：
 
