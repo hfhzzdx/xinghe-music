@@ -28,10 +28,22 @@
         redirect: 'follow',
         signal: ctrl ? ctrl.signal : undefined
       })
-      const buf = await r.arrayBuffer()
+      // 优先 text()：在 CapacitorHttp patch 的 fetch 下兼容性最好
       let text = ''
-      try { text = new TextDecoder('utf-8').decode(buf) } catch (e) { text = '' }
-      return { status: r.status, headers: r.headers, url: r.url || url, text: () => text, buffer: () => buf }
+      try { text = await r.text() } catch (e) { text = '' }
+      if (!text) {
+        try {
+          const ab = await r.arrayBuffer()
+          text = new TextDecoder('utf-8').decode(ab)
+        } catch (e) { /* 空响应 */ }
+      }
+      return {
+        status: r.status,
+        headers: r.headers || { get: function () { return null } },
+        url: r.url || url,
+        text: () => text,
+        buffer: () => (typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(text) : new Uint8Array())
+      }
     } finally { if (timer) clearTimeout(timer) }
   }
   async function fetchJson(url, opts) {
