@@ -1,5 +1,35 @@
 /* 星河音乐 · 前端逻辑（Vue 3）· 落雪风格 */
-const { createApp, ref, computed, onMounted, watch } = Vue
+const { createApp, ref, computed, onMounted, watch, nextTick } = Vue
+
+// ---------- SVG 图标组件（替代 emoji，避免 Windows 下变蓝底方块） ----------
+const ICONS = {
+  play: [{ d: 'M8 5.2v13.6L19 12z', fill: true }],
+  pause: [{ d: 'M6.5 5.2h3.6v13.6H6.5z', fill: true }, { d: 'M13.9 5.2h3.6v13.6h-3.6z', fill: true }],
+  prev: [{ d: 'M6 5.5h2.2v13H6z', fill: true }, { d: 'M19 5.5v13L9.2 12z', fill: true }],
+  next: [{ d: 'M15.8 5.5H18v13h-2.2z', fill: true }, { d: 'M5 5.5v13L14.8 12z', fill: true }],
+  heart: ['M12 20.2s-7.2-4.4-7.2-9.7A4.2 4.2 0 0 1 12 7.6a4.2 4.2 0 0 1 7.2 2.9c0 5.3-7.2 9.7-7.2 9.7z'],
+  volume: ['M4 9.5h3.5L12 5.5v13l-4.5-4H4z', 'M15.5 9a4.2 4.2 0 0 1 0 6', 'M18 6.5a7.5 7.5 0 0 1 0 11'],
+  mute: ['M4 9.5h3.5L12 5.5v13l-4.5-4H4z', 'M15.5 9.5l5.5 5.5', 'M21 9.5l-5.5 5.5'],
+  download: ['M12 4v10.5', 'M7.5 10.5L12 15l4.5-4.5', 'M5 20h14'],
+  hall: ['M9 18V6l11-2v12', 'M9 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z', 'M20 16.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z'],
+  repeat: ['M17 2.5l3.5 3.5L17 9.5', 'M3.5 11V9.5A3.5 3.5 0 0 1 7 6h13.5', 'M7 21.5L3.5 18 7 14.5', 'M20.5 13v1.5A3.5 3.5 0 0 1 17 18H3.5'],
+  one: ['M17 2.5l3.5 3.5L17 9.5', 'M3.5 11V9.5A3.5 3.5 0 0 1 7 6h13.5', 'M7 21.5L3.5 18 7 14.5', 'M20.5 13v1.5A3.5 3.5 0 0 1 17 18H3.5', 'M11 9.8l1.8-1.2v7.4'],
+  order: ['M4 12h15', 'M13.5 6.5L19 12l-5.5 5.5'],
+  chevron: ['M6 9l6 6 6-6']
+}
+const Icon = {
+  props: { name: String, size: [Number, String], fill: Boolean },
+  computed: {
+    ps() { return (ICONS[this.name] || []).map(x => typeof x === 'string' ? { d: x } : x) },
+    px() { return Number(this.size) || 20 }
+  },
+  template: `<svg class="ico" :width="px" :height="px" viewBox="0 0 24 24" aria-hidden="true">
+    <path v-for="(p,i) in ps" :key="i" :d="p.d"
+      :fill="(p.fill || fill) ? 'currentColor' : 'none'"
+      :stroke="p.fill ? 'none' : 'currentColor'"
+      stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>`
+}
 
 // ---------- 歌曲表格组件 ----------
 const SongTable = {
@@ -20,8 +50,8 @@ const SongTable = {
         <span class="st-album">{{ s.album || '-' }}</span>
         <span class="st-dur">{{ fmt(s.duration) }}</span>
         <span class="st-ops">
-          <button :class="{on: isFav(s)}" @click.stop="$emit('fav', s)" :title="isFav(s)?'取消收藏':'收藏'">{{ isFav(s)?'♥':'♡' }}</button>
-          <button @click.stop="$emit('download', s)" title="下载">⇩</button>
+          <button :class="{on: isFav(s)}" @click.stop="$emit('fav', s)" :title="isFav(s)?'取消收藏':'收藏'"><Icon name="heart" :size="15" :fill="isFav(s)"/></button>
+          <button @click.stop="$emit('download', s)" title="下载"><Icon name="download" :size="15"/></button>
         </span>
       </div>
       <div class="empty" v-if="!songs || !songs.length">列表为空</div>
@@ -41,11 +71,11 @@ const SongTable = {
   }
 }
 
-createApp({
+const app = createApp({
   components: { SongTable },
   setup() {
     // ---------- 导航 ----------
-    const tab = ref('search')
+    const tab = ref('hall')
     const sources = [
       { key: 'wy', label: '小蜗音乐' }, { key: 'kw', label: '小枸音乐' },
       { key: 'wy2', label: '小秋音乐' }, { key: 'kw2', label: '小若音乐' }, { key: 'wy3', label: '小蜜音乐' }
@@ -130,9 +160,11 @@ createApp({
     const muted = ref(false); const seekVal = ref(0)
     const showFull = ref(false); const resolvedQuality = ref('')
     const modes = ['list','loop','single']; const modeIdx = ref(playMode.value)
-    const modeIcon = computed(() => ['🔁','🔂','1️⃣'][modeIdx.value])
-    const modeLabel = computed(() => ['列表循环','单曲循环','单曲播放'][modeIdx.value])
+    const modeIconName = computed(() => ['repeat','one','order'][modeIdx.value] || 'repeat')
+    const modeLabel = computed(() => ['列表循环','单曲循环','顺序播放'][modeIdx.value])
     const detailPlaylist = ref(null)
+    // 文件选择器（模板 ref，避免查询 DOM 时机问题）
+    const bgFileInput = ref(null); const sourceFileInput = ref(null)
 
     function loadLS(k,def){try{const v=localStorage.getItem('xinghe_'+k);return v?JSON.parse(v):def}catch(e){return def}}
     function saveLS(k,v){try{localStorage.setItem('xinghe_'+k,JSON.stringify(v))}catch(e){}}
@@ -160,12 +192,52 @@ createApp({
     }
 
     // ---------- 背景图 ----------
-    function pickBgFile(){ if(window.__bgPicker)window.__bgPicker.click() }
-    function onBgFile(e){
-      const f=e.target.files[0]; if(!f)return
-      const reader=new FileReader()
-      reader.onload=()=>{ bgImage.value=reader.result; saveLS('bgImage',bgImage.value); showToast('背景已设置') }
-      reader.readAsDataURL(f)
+    function pickBgFile(){
+      const el = bgFileInput.value
+      if(!el){ showToast('页面未就绪，请稍后重试'); return }
+      el.value = ''; el.click()
+    }
+    function pickSourceFile(){
+      const el = sourceFileInput.value
+      if(el){ el.value = ''; el.click() }
+    }
+    function compressImage(file){
+      return new Promise((resolve)=>{
+        const reader = new FileReader()
+        reader.onerror = () => resolve('')
+        reader.onload = () => {
+          const raw = String(reader.result || '')
+          const img = new Image()
+          img.onload = () => {
+            try{
+              const max = 1600
+              const scale = Math.min(1, max / Math.max(img.width, img.height))
+              const w = Math.max(1, Math.round(img.width * scale))
+              const h = Math.max(1, Math.round(img.height * scale))
+              const c = document.createElement('canvas'); c.width = w; c.height = h
+              c.getContext('2d').drawImage(img, 0, 0, w, h)
+              const out = c.toDataURL('image/jpeg', 0.85)
+              resolve(out.length < raw.length ? out : raw)
+            }catch(err){ resolve(raw) }
+          }
+          img.onerror = () => resolve(raw)
+          img.src = raw
+        }
+        reader.readAsDataURL(file)
+      })
+    }
+    async function onBgFile(e){
+      const f = e.target && e.target.files && e.target.files[0]
+      if(!f) return
+      if(f.type && !/^image\//.test(f.type)){ showToast('请选择图片文件'); return }
+      try{
+        const data = await compressImage(f)
+        if(!data){ showToast('图片读取失败'); return }
+        bgImage.value = data
+        try{ localStorage.setItem('xinghe_bgImage', JSON.stringify(data)); showToast('背景已设置') }
+        catch(err){ showToast('背景已应用（图片较大，可能未保存）') }
+        if(e.target) e.target.value = ''
+      }catch(err){ showToast('选择图片失败：' + (err.message || err)) }
     }
     function applyBgUrl(){
       const u=bgUrl.value.trim(); if(!u){showToast('请输入图片URL');return}
@@ -205,6 +277,7 @@ createApp({
     async function doSearch(){
       const kw=keyword.value.trim(); if(!kw) return
       if(/https?:\/\//i.test(kw)){shareUrl.value=kw;return importShare()}
+      tab.value='search'
       lastKeyword.value=kw; searched.value=true; searching.value=true; searchResults.value=[]
       try{
         const src = ['kw','kw2'].includes(curSource.value) ? 'kw' : 'wy'
@@ -415,8 +488,9 @@ createApp({
 
     // ---------- 播放 ----------
     async function playSong(s,list){
-      current.value=s;queue.value=list||[s];showFull.value=false
+      current.value=s;queue.value=list||[s]
       addHistorySong(s)
+      loadLyric(s)
       await resolveAndPlay(s)
     }
     async function resolveAndPlay(s){
@@ -464,19 +538,85 @@ createApp({
     audio.addEventListener('ended',()=>{if(modeIdx.value===1){audio.currentTime=0;audio.play()}else next()})
     audio.addEventListener('error',()=>{if(current.value){showToast('音频加载失败');if(playCfg.value.autoNextOnError)next()}})
 
+    // ---------- 歌词 ----------
+    const lyrics = ref([]); const lyricLoading = ref(false); const lrcBox = ref(null)
+    let lrcEls = []; let lyricReq = 0
+    function setLrcEl(el,i){ if(el) lrcEls[i]=el; else lrcEls[i]=undefined }
+    const lyricIndex = computed(()=>{
+      const arr=lyrics.value, t=curTime.value
+      let idx=-1
+      for(let i=0;i<arr.length;i++){ if(arr[i].t<=t+0.2) idx=i; else break }
+      return idx
+    })
+    function parseLrc(text){
+      if(!text) return []
+      const out=[]; const re=/\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g
+      String(text).split(/\r?\n/).forEach(line=>{
+        const times=[]; let m; re.lastIndex=0
+        while((m=re.exec(line))){
+          const min=+m[1], sec=+m[2]
+          let frac=0
+          if(m[3]) frac = m[3].length>=3 ? +m[3]/1000 : +m[3]/100
+          times.push(min*60+sec+frac)
+        }
+        const txt=line.replace(re,'').trim()
+        if(!txt||!times.length) return
+        times.forEach(t=>out.push({t,text:txt}))
+      })
+      out.sort((a,b)=>a.t-b.t)
+      const res=[]
+      for(const x of out){ if(res.length && Math.abs(res[res.length-1].t-x.t)<0.02) continue; res.push(x) }
+      return res
+    }
+    async function loadLyric(s){
+      const rid=++lyricReq
+      lyrics.value=[]; lrcEls=[]
+      if(lrcBox.value) lrcBox.value.scrollTop=0
+      if(!s||!s.name){ lyricLoading.value=false; return }
+      lyricLoading.value=true
+      try{
+        const d=await api('/api/lyric',{id:s.id||'',name:s.name,artists:s.artists||'',platform:s.platform||'wy'})
+        if(rid!==lyricReq) return
+        if(d.code===0&&d.data){
+          let arr=parseLrc(d.data.lyric||'')
+          if(!arr.length&&d.data.tlyric) arr=parseLrc(d.data.tlyric)
+          lyrics.value=arr
+        }
+      }catch(e){ /* 无歌词 */ }
+      finally{ if(rid===lyricReq) lyricLoading.value=false }
+    }
+    function seekLyric(l){
+      if(!l) return
+      const t = (duration.value && duration.value>0) ? Math.min(l.t, Math.max(0, duration.value-0.2)) : l.t
+      audio.currentTime=t; curTime.value=t
+    }
+    function scrollToLyric(i,smooth){
+      const box=lrcBox.value, el=lrcEls[i]
+      if(!box||!el) return
+      const top=el.offsetTop-box.clientHeight/2+el.offsetHeight/2
+      box.scrollTo({top:Math.max(0,top), behavior: smooth===false?'auto':'smooth'})
+    }
+    watch(lyricIndex, i=>{ if(!showFull.value||i<0) return; nextTick(()=>scrollToLyric(i)) })
+    watch(showFull, v=>{
+      if(!v) return
+      setTimeout(()=>{
+        if(lyricIndex.value>=0) scrollToLyric(lyricIndex.value,false)
+        else if(lrcBox.value) lrcBox.value.scrollTop=0
+      }, 80)
+    })
+
     function fmtTime(s){s=Math.floor(s||0);return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')}
     function fmtCount(n){n=Number(n)||0;return n>=10000?(n/10000).toFixed(1)+'万':String(n)}
 
     watch(bgImage, v => saveLS('bgImage',v))
+    watch(playMode, v => { modeIdx.value = v })
 
     onMounted(()=>{
       const saved=loadLS('server','')
       if(saved)serverUrl.value=saved
       applyTheme();checkServer()
-      // 绑定背景文件选择器（模板里 input 用 ref 不稳定，这里兜底）
-      const bi=document.querySelector('input[type=file][accept="image/*"]')
-      if(bi)window.__bgPicker=bi
       refreshDownloadDir();syncSources()
+      if(tab.value==='hall') loadPlaylists()
       setInterval(checkServer,30000)
     })
 
@@ -490,14 +630,17 @@ createApp({
       settingGroups, curSetting, builtinSources, themes, theme, curThemeLabel, showAnim, minToTray, quality, dlQuality,
       playMode, playCfg, qualityCfg, qualityLabel, customSources, sourceUrl, sourceMsg, sourceErr, srcImporting,
       importSourceUrl, onSourceFile, toggleSource, removeSource,
-      bgImage, bgUrl, bgStyle, pickBgFile, onBgFile, applyBgUrl, clearBg,
+      bgImage, bgUrl, bgStyle, pickBgFile, onBgFile, applyBgUrl, clearBg, bgFileInput, sourceFileInput, pickSourceFile,
       serverUrl, serverOk, isElectron,
       current, queue, playing, curTime, duration, progress, volume, muted, seekVal, showFull, resolvedQuality,
-      modeIcon, modeLabel, detailPlaylist,
+      modeIconName, modeLabel, detailPlaylist,
+      lyrics, lyricLoading, lyricIndex, lrcBox, setLrcEl, seekLyric,
       apiBase, proxyImg, checkServer, saveSettings, saveAllCfg, setTheme, notifyDesktop, switchSource,
       doSearch, importShare, importShareModal, saveDetailPlaylist, loadSaved, delSaved, loadPlaylists, openPlaylist, loadRanks, openRank,
       isFav, toggleFav, downloadSong, playSong, togglePlay, next, prev, cycleMode, onSeek, onSeekClick, applyVolume,
       fmtTime, fmtCount
     }
   }
-}).mount('#app')
+})
+app.component('Icon', Icon)
+app.mount('#app')

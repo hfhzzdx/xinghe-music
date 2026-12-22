@@ -143,6 +143,50 @@ async function wySearch(keyword, limit) {
   return { platform: 'wy', keyword, songs }
 }
 
+// ---------------- 歌词（网易） ----------------
+const lyricCache = new Map()
+async function wyLyricById(id) {
+  if (!id) return { lyric: '', tlyric: '' }
+  const hit = lyricCache.get(String(id))
+  if (hit) return hit
+  const d = await fetchJson(`https://music.163.com/api/song/lyric?id=${id}&lv=1&kv=1&tv=-1`, {
+    headers: { 'Referer': 'https://music.163.com/' }, timeout: 10000
+  })
+  let lyric = (d.lrc && d.lrc.lyric) || ''
+  // 少数歌曲返回 JSON 形式歌词，统一转成 LRC 文本
+  if (lyric.trim().startsWith('{')) {
+    try {
+      const j = JSON.parse(lyric)
+      lyric = j.lyric || (Array.isArray(j.c) ? j.c.map(x => x.tx || '').join('') : '')
+    } catch (e) { lyric = '' }
+  }
+  const out = { lyric, tlyric: (d.tlyric && d.tlyric.lyric) || '' }
+  lyricCache.set(String(id), out)
+  if (lyricCache.size > 300) lyricCache.delete(lyricCache.keys().next().value)
+  return out
+}
+// 解析歌词：网易平台数字 id 直接取；其余平台按「歌名 歌手」搜索匹配网易歌曲
+async function getLyric(song) {
+  const platform = song.platform || 'wy'
+  let wyId = (platform === 'wy' && /^\d+$/.test(String(song.id))) ? String(song.id) : ''
+  if (!wyId && song.name) {
+    try {
+      const r = await wySearch((song.name + ' ' + (song.artists || '')).trim(), 5)
+      const target = normKw(song.name)
+      const hit = r.songs.find(x => normKw(x.name) === target) ||
+        r.songs.find(x => titleMatch(x.name, song.name)) || r.songs[0]
+      if (hit) wyId = String(hit.id)
+    } catch (e) { /* 搜索失败按无歌词处理 */ }
+  }
+  if (!wyId) return { lyric: '', tlyric: '', matched: null }
+  try {
+    const r = await wyLyricById(wyId)
+    return { lyric: r.lyric, tlyric: r.tlyric, matched: wyId }
+  } catch (e) {
+    return { lyric: '', tlyric: '', matched: wyId }
+  }
+}
+
 async function wyToplist() {
   const d = await fetchJson('https://music.163.com/api/toplist/detail', { headers: { 'Referer': 'https://music.163.com/' } })
   const list = (d.list || []).map(x => ({
@@ -461,7 +505,7 @@ const server = http.createServer(async (req, res) => {
   const q = u.searchParams
 
   try {
-    if (p === '/api/health') return ok(res, { status: 'ok', version: '2.0.0', time: Date.now(), customSources: sourceStore.size })
+    if (p === '/api/health') return ok(res, { status: 'ok', version: '2.1.0', time: Date.now(), customSources: sourceStore.size })
 
     if (p === '/api/share') return ok(res, await parseShare(q.get('url') || q.get('text')))
 
@@ -495,6 +539,12 @@ const server = http.createServer(async (req, res) => {
       const song = { id: q.get('id') || '', name: q.get('name') || '', artists: q.get('artists') || q.get('artist') || '', album: q.get('album') || '' }
       if (!song.name) throw new Error('缺少歌曲名')
       return ok(res, await resolveUrl(song, q.get('quality') || 'flac', q.get('platform') || 'wy', q.get('refresh') === '1'))
+    }
+
+    if (p === '/api/lyric') {
+      const song = { id: q.get('id') || '', name: q.get('name') || '', artists: q.get('artists') || q.get('artist') || '', platform: q.get('platform') || 'wy' }
+      if (!song.name && !song.id) throw new Error('缺少歌曲信息')
+      return ok(res, await getLyric(song))
     }
 
     // ---------- 自定义音源管理 ----------
