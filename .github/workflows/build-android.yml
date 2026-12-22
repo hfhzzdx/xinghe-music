@@ -70,28 +70,9 @@ jobs:
             "$APKSIGNER" verify --print-certs "$f"
           done
 
-      - name: 读取版本号
-        id: ver
-        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
-
       - name: 上传构建产物
         uses: actions/upload-artifact@v4
         with:
           name: xinghe-music-android-release
           path: android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
-
-      - name: 发布到 GitHub Releases
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ steps.ver.outputs.version }}
-        run: |
-          set -e
-          TAG="v${VERSION}"
-          mkdir -p release-apks
-          cp android/app/build/outputs/apk/release/app-arm64-v8a-release.apk "release-apks/XingheMusic-${VERSION}-android-arm64.apk"
-          cp android/app/build/outputs/apk/release/app-universal-release.apk "release-apks/XingheMusic-${VERSION}-android-universal.apk"
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --title "星河音乐 v${VERSION}" --notes "星河音乐 v${VERSION} 自动构建发布：Android 已签名 APK（arm64 / universal），Windows 安装包见资产列表。"
-          fi
-          gh release upload "$TAG" release-apks/*.apk --clobber
