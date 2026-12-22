@@ -110,13 +110,19 @@ const app = createApp({
     const customSources = ref(loadLS('customSources', []))
     const sourceUrl = ref(''); const sourceMsg = ref(''); const sourceErr = ref(false); const srcImporting = ref(false)
 
+    // 安卓端（Capacitor）：使用内嵌解析引擎，无需任何代理服务
+    const isNativeCap = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform())
+    const isEmbedded = isNativeCap && !!window.XingheEmbedded
+
     // 设置
-    const settingGroups = [
+    const allSettingGroups = [
       { title: '基本', key: 'g1', items: [{key:'basic',label:'基本设置'},{key:'source',label:'自定义源'}] },
       { title: '播放', key: 'g2', items: [{key:'play',label:'播放设置'},{key:'quality',label:'音质设置'}] },
       { title: '网络', key: 'g3', items: [{key:'network',label:'网络设置'}] },
       { title: '关于', key: 'g4', items: [{key:'about',label:'关于 星河音乐'}] }
     ]
+    // 安卓端不显示「网络设置」（内置解析引擎，无代理地址概念）
+    const settingGroups = computed(() => isEmbedded ? allSettingGroups.filter(g => g.key !== 'g3') : allSettingGroups)
     const curSetting = ref('basic')
     const builtinSources = [
       { name: '溯音酷我 · 聚合音源', desc: '全平台搜歌兜底，FLAC/320K/128K 多码率', status: '初始化成功' },
@@ -248,18 +254,36 @@ const app = createApp({
     // ---------- API ----------
     function apiBase(){ return serverUrl.value ? serverUrl.value.replace(/\/$/,'') : '' }
     async function api(path, params){
+      // 安卓端：直接调用内嵌解析引擎（不走 HTTP，无代理）
+      if(isEmbedded && window.XingheEmbedded.has(path)){
+        return await window.XingheEmbedded.call(path, params || {})
+      }
       const u = new URL(apiBase()+path, location.href)
       Object.entries(params||{}).forEach(([k,v])=>{if(v!==undefined&&v!==null)u.searchParams.set(k,v)})
       const r = await fetch(u.toString(), { signal: AbortSignal.timeout(60000) })
       return await r.json()
     }
+    async function apiPost(path, body){
+      if(isEmbedded && window.XingheEmbedded.has(path)){
+        return await window.XingheEmbedded.call(path, body || {})
+      }
+      const r = await fetch(new URL(apiBase()+path, location.href).toString(), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}),
+        signal: AbortSignal.timeout(60000)
+      })
+      return await r.json()
+    }
     function proxyImg(url){
       if(!url) return ''
       if(url.startsWith('http://')) url=url.replace(/^http:/,'https:')
+      if(isEmbedded) return url   // 安卓端图片可直接加载，无需代理
       return apiBase()+'/api/img?url='+encodeURIComponent(url)
     }
     async function checkServer(){
-      try{const r=await fetch(apiBase()+'/api/health',{signal:AbortSignal.timeout(5000)});const d=await r.json();serverOk.value=d.code===0}
+      try{
+        if(isEmbedded){ const d = await window.XingheEmbedded.call('/api/health', {}); serverOk.value = d.code === 0; return }
+        const r=await fetch(apiBase()+'/api/health',{signal:AbortSignal.timeout(5000)});const d=await r.json();serverOk.value=d.code===0
+      }
       catch(e){serverOk.value=false}
     }
     function saveSettings(){saveLS('server',serverUrl.value);checkServer();showToast('设置已保存')}
@@ -399,7 +423,8 @@ const app = createApp({
       if(isElectron){
         try{ downloadDir.value=await window.desktopAPI.getDownloadDir() }
         catch(e){ downloadDir.value='默认下载目录' }
-      }else{ downloadDir.value='浏览器模式（走下载链接）' }
+      }else if(isEmbedded){ downloadDir.value='安卓端（暂不支持保存到本地）' }
+      else{ downloadDir.value='浏览器模式（走下载链接）' }
     }
     async function chooseDownloadDir(){
       if(isElectron){
@@ -427,6 +452,7 @@ const app = createApp({
       saveLS('downloads',downloads.value)
     }
     async function downloadSong(s){
+      if(isEmbedded){ showToast('安卓端暂不支持保存到本地文件，可在电脑端下载'); return }
       const q=dlQuality.value
       const item={key:Date.now()+'_'+Math.random().toString(36).slice(2,6),name:s.name,artists:s.artists||'',quality:q,status:'downloading',statusText:'解析音源…',href:'',path:''}
       downloads.value.unshift(item);saveLS('downloads',downloads.value)
@@ -448,10 +474,7 @@ const app = createApp({
     async function registerSource(code,label){
       srcImporting.value=true;srcMsg('正在验证音源脚本…')
       try{
-        // register 用 POST JSON
-        const u=new URL(apiBase()+'/api/source/register',location.href)
-        const r=await fetch(u.toString(),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code,label}),signal:AbortSignal.timeout(20000)})
-        const res=await r.json()
+        const res=await apiPost('/api/source/register',{code,label})
         if(res.code===0){
           const s={id:res.data.id,name:res.data.name,version:res.data.version,platforms:res.data.platforms,enabled:true}
           const idx=customSources.value.findIndex(x=>x.id===s.id)
@@ -481,12 +504,12 @@ const app = createApp({
       e.target.value=''
     }
     async function toggleSource(s){
-      try{await fetch(apiBase()+'/api/source/toggle',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:s.id,enabled:s.enabled})})}
+      try{await apiPost('/api/source/toggle',{id:s.id,enabled:s.enabled})}
       catch(e){}
       saveLS('customSources',customSources.value);showToast(s.enabled?'已启用':'已禁用')
     }
     async function removeSource(s){
-      try{await fetch(apiBase()+'/api/source/remove',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:s.id})})}catch(e){}
+      try{await apiPost('/api/source/remove',{id:s.id})}catch(e){}
       customSources.value=customSources.value.filter(x=>x.id!==s.id)
       saveLS('customSources',customSources.value);showToast('已删除音源')
     }
@@ -647,7 +670,7 @@ const app = createApp({
       playMode, playCfg, qualityCfg, qualityLabel, customSources, sourceUrl, sourceMsg, sourceErr, srcImporting,
       importSourceUrl, onSourceFile, toggleSource, removeSource,
       bgImage, bgUrl, bgStyle, pickBgFile, onBgFile, applyBgUrl, clearBg, bgFileInput, sourceFileInput, pickSourceFile,
-      serverUrl, serverOk, isElectron,
+      serverUrl, serverOk, isElectron, isEmbedded,
       current, queue, playing, curTime, duration, progress, volume, muted, seekVal, showFull, resolvedQuality,
       modeIconName, modeLabel, detailPlaylist,
       lyrics, lyricLoading, lyricIndex, lrcBox, setLrcEl, seekLyric,

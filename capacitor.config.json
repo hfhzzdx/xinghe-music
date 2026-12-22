@@ -12,6 +12,9 @@
     "captureInput": false
   },
   "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    },
     "SplashScreen": {
       "launchAutoHide": true,
       "backgroundColor": "#12141a"

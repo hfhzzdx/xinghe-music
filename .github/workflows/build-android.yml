@@ -23,14 +23,13 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: 安装依赖
-        run: |
-          npm install --no-save @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+      - name: 安装 Capacitor 依赖
+        run: npm install --no-save --ignore-scripts @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
 
       - name: 添加安卓平台
         run: npx cap add android
 
-      - name: 同步 Web 资源
+      - name: 同步 Web 资源（含内嵌解析引擎）
         run: npx cap sync android
 
       - name: 配置 arm64 与明文网络
@@ -38,13 +37,17 @@ jobs:
           cd android
           python3 ../scripts/patch_android.py
           chmod +x gradlew
+          echo "ANDROID_HOME=$ANDROID_HOME ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
 
       - name: 构建 APK
-        run: cd android && ./gradlew assembleDebug --no-daemon
+        run: cd android && ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: 列出产物
+        run: ls -lh android/app/build/outputs/apk/debug/
 
       - name: 上传 APK
         uses: actions/upload-artifact@v4
         with:
-          name: 星河音乐-android-arm64
+          name: xinghe-music-android-arm64
           path: android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
