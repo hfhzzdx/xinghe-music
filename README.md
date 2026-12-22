@@ -1,6 +1,6 @@
 # 星河音乐 · Xinghe Music
 
-参考落雪音乐（LX Music）架构与界面设计的跨平台音乐客户端。**v2.1**。Windows amd64 打包为 exe，安装后**双击即用，无需手动启动任何代理服务**；安卓 arm64 版本待桌面端成熟后制作。
+参考落雪音乐（LX Music）架构与界面设计的跨平台音乐客户端。**v2.2**。Windows amd64 安装包与 Android arm64 已签名 APK 均已发布，**双端安装后直接使用，无需启动任何代理服务、无需填写任何代理地址**。
 
 ## 界面（落雪风格）
 
@@ -65,18 +65,30 @@ Windows 桌面端：
 - **Windows 端**：Electron 壳自动拉起内置代理（随机端口），开箱即用。
 - **安卓端**：Capacitor 打包的 APK，内嵌解析引擎直接运行在客户端内（协议与 server 完全一致），并由 CapacitorHttp 原生 HTTP 绕过跨域。**安装后直接搜索、听歌单，无需任何代理地址/服务器设置**（与落雪一致）。
 
-## 安卓版（arm64）安装与使用
+## 安卓版（arm64 / universal）安装与使用
 
-1. 打开 GitHub 仓库 → Actions → `构建安卓 APK (arm64)` → Run workflow，等待完成后在 Artifacts 下载 `xinghe-music-android-arm64`（也可直接使用已构建的 APK）；
-2. 解压得到 `app-arm64-v8a-debug.apk`（arm64，现代安卓手机通用；另附 `app-universal-debug.apk` 兜底）；
-3. 传到手机安装（Android 会提示允许「安装未知来源应用」）；
-4. 打开即用：搜索、音乐馆、排行榜、打开歌单、播放、滚动歌词、收藏、历史、自定义音源全部可用，**没有任何代理/网络设置项**。
+**下载已签名 APK**（任选其一）：
+
+- 独立安卓仓库：<https://github.com/hfhzzdx/xinghe-music-android/releases>
+- 主仓库 Releases：<https://github.com/hfhzzdx/xinghe-music/releases>
+
+下载 `星河音乐-2.2.0-android-arm64.apk`（arm64，高通8/现代安卓手机通用）或 `universal` 通用包，传到手机安装即可（如提示请允许「安装未知来源应用」）。
+
+**功能（与桌面端一致，开箱即用）**：
+
+- 音乐馆 / 搜索 / 排行榜 / 打开歌单 / 播放 / 滚动歌词 / 收藏 / 历史 / 自定义音源（在线 URL + 离线 JS 导入）
+- **下载到本地并可选下载目录**：
+  - 默认保存到 `内部存储/Download/星河音乐`（Android 10+ 通过 MediaStore 保存，无需存储权限）
+  - 在「下载管理 → 下载目录」点「选择目录」，用系统文件夹选择器指定任意目录（SAF 持久授权），之后下载自动保存到该目录
+  - 点「恢复默认」可切回 `Download/星河音乐`
+  - 原生下载（`XingheDownloadPlugin`）直接写入文件，不经过浏览器下载对话框；直链过期会自动刷新重试
+- 手机界面已做响应式适配：歌单详情全屏弹层 + 紧凑头部 + 三列歌曲表（歌名/艺术家/操作）+ 精简底部播放器；歌曲行**单击即播放**
 
 说明：
 
+- APK 使用自签名 Release 密钥（keystore 保存在本机 `.signing/` 与 GitHub Secrets），每次构建签名一致，可直接覆盖升级；
 - 应用已开启明文流量与混合内容允许（`usesCleartextTraffic` + `allowMixedContent`），http 音频直链可直接播放；
-- 下载保存到手机本地目录暂未开放（桌面端支持直接保存到指定目录），后续可通过原生存储插件补充；
-- Debug 签名 APK 可直接安装体验；正式分发可改为 release 签名。
+- 安卓端不显示「网络设置」（内嵌解析引擎，无代理概念）。
 
 ## 快速开始（本机开发预览）
 
@@ -107,9 +119,10 @@ npm run build:win       # 产物在 dist/，含安装包
 
 **云端**：项目已推送到 GitHub，Actions 里手动触发 `构建 Windows exe (x64)`，从 Artifacts 下载。
 
-## GitHub 仓库
+## GitHub 仓库 & Releases
 
-`https://github.com/hfhzzdx/xinghe-music`
+- 主仓库（桌面端 + 全量代码）：<https://github.com/hfhzzdx/xinghe-music> · Releases：<https://github.com/hfhzzdx/xinghe-music/releases>
+- 安卓端仓库：<https://github.com/hfhzzdx/xinghe-music-android> · Releases：<https://github.com/hfhzzdx/xinghe-music-android/releases>
 
 ## 项目结构
 
@@ -121,7 +134,8 @@ npm run build:win       # 产物在 dist/，含安装包
 │   ├── embedded-api.js       # 内嵌解析引擎（安卓端直接运行，无需服务器）
 │   └── vendor/vue.global.prod.js
 ├── desktop/main.js           # Electron 主进程（内嵌代理）
-├── scripts/patch_android.py  # 安卓构建补丁（arm64 splits + 明文网络）
+├── android-plugins/XingheDownloadPlugin.java  # 安卓原生下载插件（SAF 选目录 + 保存到本地）
+├── scripts/patch_android.py  # 安卓构建补丁（arm64 splits + 明文网络 + 下载插件 + 签名配置）
 ├── capacitor.config.json     # 安卓配置（Capacitor 6 + CapacitorHttp）
 ├── .github/workflows/        # 云端构建（Windows / Android）
 ├── package.json

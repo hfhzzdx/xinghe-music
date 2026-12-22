@@ -7,7 +7,7 @@
 (function (global) {
   'use strict'
 
-  const VERSION = '2.1.1'
+  const VERSION = '2.2.0'
   const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'
   const UA_MOBILE = 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36'
 

@@ -10,6 +10,7 @@ html,body{height:100%;overflow:hidden}
 body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:var(--text);background:var(--bg);font-size:13px;-webkit-font-smoothing:antialiased}
 input,button{font-family:inherit;outline:none}
 button{cursor:pointer;border:none;background:none;color:inherit}
+img{-webkit-user-drag:none}
 ::-webkit-scrollbar{width:8px;height:8px}
 ::-webkit-scrollbar-thumb{background:#dfe8e2;border-radius:4px}
 ::-webkit-scrollbar-thumb:hover{background:#c9d9cf}
@@ -114,7 +115,7 @@ button{cursor:pointer;border:none;background:none;color:inherit}
 .cat-tag{font-size:12px;padding:5px 12px;background:#fff;border:1px solid var(--line);border-radius:14px;color:#6f7b74;cursor:pointer;transition:.12s}
 .cat-tag:hover,.cat-tag.on{background:var(--green-l);border-color:var(--green);color:var(--green-d)}
 .pl-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:18px 14px}
-.pl-card{cursor:pointer;transition:.15s}
+.pl-card{cursor:pointer;transition:.15s;min-width:0}
 .pl-card:hover{transform:translateY(-2px)}
 .pl-cover-wrap{position:relative;width:100%;aspect-ratio:1;border-radius:8px;overflow:hidden;background:var(--green-l)}
 .pl-cover{width:100%;height:100%;object-fit:cover;display:block}
@@ -274,13 +275,14 @@ button{cursor:pointer;border:none;background:none;color:inherit}
 /* ---------- 弹层 / toast ---------- */
 .modal-mask{position:fixed;inset:0;background:rgba(30,50,40,.35);z-index:40;display:flex;align-items:center;justify-content:center;padding:30px}
 .pl-detail-modal{width:min(920px,94vw);max-height:88vh;background:#fff;border-radius:12px;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.2);display:flex;flex-direction:column}
-.pld-head{display:flex;gap:18px;padding:24px;position:relative;border-bottom:1px solid var(--line);background:var(--green-l2)}
+.pld-head{display:flex;gap:18px;padding:24px 44px 24px 24px;position:relative;border-bottom:1px solid var(--line);background:var(--green-l2)}
 .pld-cover{width:120px;height:120px;border-radius:8px;object-fit:cover;flex:0 0 120px}
 .pld-info{flex:1;min-width:0}
 .pld-name{font-size:20px;font-weight:600;margin-bottom:8px}
 .pld-creator,.pld-desc{font-size:12px;color:var(--muted);margin-bottom:6px;line-height:1.6}
 .pld-desc{max-height:40px;overflow:hidden}
-.pld-actions{display:flex;gap:8px;margin-top:12px}
+.pld-actions{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+.pld-actions button{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
 .modal-x{position:absolute;top:16px;right:18px;color:var(--muted);cursor:pointer;font-size:16px}
 .pld-body{padding:16px 24px;overflow-y:auto}
 .fade-enter-active,.fade-leave-active{transition:opacity .25s}
@@ -342,17 +344,94 @@ button{cursor:pointer;border:none;background:none;color:inherit}
 
 /* ---------- 响应式 ---------- */
 @media(max-width:820px){
-  .sidebar{width:54px;flex-basis:54px}.side-item{width:48px}.si-label{font-size:9px}
-  .content{padding:14px 14px 84px}.topbar{padding:0 14px}
-  .search-wrap{width:calc(100vw - 110px)}
-  .st-head,.st-row{grid-template-columns:32px minmax(120px,2fr) minmax(80px,1fr) 56px;gap:6px}
-  .st-album,.st-ops{display:none}
+  .sidebar{width:50px;flex-basis:50px}
+  .side-logo{width:30px;height:30px;margin:10px 0 12px;font-size:17px;border-radius:8px}
+  .side-item{width:44px;padding:8px 0}
+  .si-ico{font-size:18px}
+  .si-label{font-size:9px}
+  .content{padding:12px 12px 80px}
+  .topbar{padding:0 10px;gap:8px}
+  .search-wrap{flex:1;width:auto;min-width:0}
+  .seg span{padding:5px 10px}
+  .source-tabs span{padding:8px 10px;font-size:12px}
+  .source-tabs .src-more{display:none}
+  .result-bar{margin:2px 0 10px}
+  .result-title{font-size:15px}
+  .import-box{width:100%}
+  .hint-emoji{font-size:19px}
+
+  /* 歌曲表格：歌名 / 艺术家 / 操作（触屏常显操作） */
+  .st-head,.st-row{grid-template-columns:minmax(0,1.7fr) minmax(0,1fr) 58px;gap:8px;padding:0 8px}
+  .st-head{height:34px}
+  .st-h-idx,.st-h-album,.st-h-dur,.st-idx,.st-album,.st-dur{display:none}
+  .st-row{height:48px}
+  .st-name-txt{font-size:13px}
+  .st-artist{font-size:11px}
+  .st-ops{display:flex;opacity:1;gap:0}
+  .st-ops button{width:28px;height:28px}
+
+  /* 歌单详情：手机全屏弹层 + 紧凑头部 */
+  .modal-mask{padding:0}
+  .pl-detail-modal{width:100vw;height:100dvh;max-height:100dvh;border-radius:0}
+  .pld-head{padding:14px 38px 12px 14px;gap:12px;align-items:flex-start}
+  .pld-cover{width:72px;height:72px;flex:0 0 72px;border-radius:8px}
+  .pld-name{font-size:16px;line-height:1.35;margin-bottom:5px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .pld-creator{font-size:11px;margin-bottom:4px}
+  .pld-desc{display:none}
+  .pld-actions{margin-top:8px;gap:6px;flex-wrap:wrap}
+  .pld-actions button{padding:7px 10px;font-size:12px;gap:4px;border-radius:6px}
+  .pld-actions .pld-back{display:none}
+  .modal-x{top:8px;right:10px;font-size:18px;padding:6px;line-height:1}
+  .pld-body{padding:4px 8px 12px}
+  .import-modal{padding:22px 18px}
+
+  /* 音乐馆 */
+  .hall-tabs{gap:16px}
+  .pl-grid{grid-template-columns:repeat(auto-fill,minmax(98px,1fr));gap:14px 10px}
+  .pl-title{font-size:12px;margin-top:6px}
+  .pl-meta{font-size:10px}
+  .pl-playcount{font-size:9px;padding:1px 5px}
+  .cat-panel{padding:12px}
+
+  /* 排行榜 / 收藏 / 设置 */
   .rank-page,.fav-page,.setting-page{flex-direction:column}
-  .rank-list,.fav-side,.set-menu{width:100%;flex:none;border-right:none;border-bottom:1px solid var(--line);padding:0 0 10px;max-height:none;display:flex;flex-wrap:wrap;gap:4px}
+  .rank-list,.fav-side,.set-menu{width:100%;flex:none;border-right:none;border-bottom:1px solid var(--line);padding:0 0 8px;max-height:none;display:flex;flex-wrap:wrap;gap:4px}
   .rank-item,.fav-row,.set-item,.set-gtitle{width:auto;padding:6px 10px}
   .set-body{padding-top:12px}
-  .player-time,.vol-wrap{display:none}
-  .player-info{width:auto;flex:1}
+  .set-body h3{font-size:15px;margin-bottom:12px}
+  .set-body .btn-green,.set-body .btn-outline{padding:8px 14px;font-size:12px}
+  .set-input{max-width:none}
+  .wide-range{width:100%}
+  .import-source-box{padding:12px}
+  .src-import-row{gap:6px}
+  .info-card{padding:14px}
+  .about-card{padding:20px 16px}
+
+  /* 下载列表 */
+  .dl-tabs{gap:8px 16px;flex-wrap:wrap;padding-bottom:8px}
+  .dl-dir{margin-left:auto}
+  .dl-dir-bar{line-height:2}
+  .dl-table-head,.dl-row{grid-template-columns:minmax(0,1fr) 72px 66px;gap:6px;padding:10px 6px}
+  .dl-table-head span:nth-child(1),.dl-row span:nth-child(1),
+  .dl-table-head span:nth-child(3),.dl-row span:nth-child(3),
+  .dl-table-head span:nth-child(4),.dl-row span:nth-child(4){display:none}
+  .dl-row span:nth-child(2){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+  /* 底部播放器：只保留 封面/信息/上一曲/播放/下一曲 */
+  .player{height:64px}
+  .player-body{padding:0 12px;gap:8px}
+  .player-cover,.player-cover-ph{width:42px;height:42px;flex:0 0 42px;border-radius:7px}
+  .player-info{width:auto;flex:1;min-width:0}
+  .player-song{font-size:12px}
+  .player-artist{font-size:10px}
+  .player-time,.vol-wrap,.player-actions,.pc-optional{display:none}
+  .player-controls{margin-left:auto;gap:2px}
+  .pc-btn{width:34px;height:34px}
+  .player-controls .play-btn{width:40px;height:40px}
+  .toast{bottom:78px;font-size:12px;padding:9px 18px;max-width:86vw;text-align:center}
+
+  /* 全屏播放页 */
+  .fs-head{padding:0 12px;height:48px;flex:0 0 48px}
   .fs-body{flex-direction:column;gap:16px;padding:8px 18px 0;justify-content:flex-start;overflow-y:auto}
   .fs-left{width:min(48vw,210px);max-width:none}
   .fs-meta{margin-top:12px;text-align:center}
@@ -364,4 +443,12 @@ button{cursor:pointer;border:none;background:none;color:inherit}
   .fs-controls{gap:14px}
   .fs-play{width:56px;height:56px}
   .fs-ctrl{width:42px;height:42px}
+  .fs-lrc .lrc-line{font-size:14px;line-height:1.8;padding:7px 10px}
+  .fs-lrc .lrc-line.on{font-size:17px}
+}
+
+@media(max-width:420px){
+  .pl-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .content{padding:10px 10px 78px}
+  .topbar{padding:0 8px}
 }

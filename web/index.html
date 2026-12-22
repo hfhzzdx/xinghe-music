@@ -80,7 +80,7 @@
             <span class="result-title">“{{ lastKeyword }}” 的搜索结果</span>
             <span class="result-count" v-if="searchView==='song'">{{ searching ? '搜索中…' : searchResults.length + ' 首' }}</span>
           </div>
-          <song-table v-if="searchView==='song'"
+          <song-table v-if="searchView==='song'" :touch="isTouch"
             :songs="searchResults" :current="current" :favorites="favorites"
             @play="playSong" @fav="toggleFav" @download="downloadSong"></song-table>
           <div v-else class="empty">歌单搜索暂未开放，可在音乐馆浏览精选歌单</div>
@@ -139,7 +139,7 @@
             </div>
             <button class="btn-green" @click="playSong(rankSongs[0], rankSongs)" v-if="rankSongs.length">播放全部</button>
           </div>
-          <song-table v-if="rankSongs.length" :songs="rankSongs" :current="current" :favorites="favorites"
+          <song-table v-if="rankSongs.length" :touch="isTouch" :songs="rankSongs" :current="current" :favorites="favorites"
             @play="playSong" @fav="toggleFav" @download="downloadSong"></song-table>
           <div v-else class="empty">选择一个榜单查看曲目</div>
         </div>
@@ -157,7 +157,7 @@
         <div class="fav-main">
           <template v-if="favView==='fav'">
             <div class="result-bar"><span class="result-title">我喜欢的音乐</span><span class="result-count">{{ favorites.length }} 首</span></div>
-            <song-table :songs="favorites" :current="current" :favorites="favorites" @play="playSong" @fav="toggleFav" @download="downloadSong"></song-table>
+            <song-table :touch="isTouch" :songs="favorites" :current="current" :favorites="favorites" @play="playSong" @fav="toggleFav" @download="downloadSong"></song-table>
             <div v-if="!favorites.length" class="empty">还没有收藏歌曲，点击歌曲右侧 ♡ 收藏</div>
           </template>
           <template v-else-if="favView==='saved'">
@@ -175,7 +175,7 @@
           </template>
           <template v-else>
             <div class="result-bar"><span class="result-title">试听列表</span><span class="result-count">{{ queue.length }} 首</span></div>
-            <song-table :songs="queue" :current="current" :favorites="favorites" @play="playSong" @fav="toggleFav" @download="downloadSong"></song-table>
+            <song-table :touch="isTouch" :songs="queue" :current="current" :favorites="favorites" @play="playSong" @fav="toggleFav" @download="downloadSong"></song-table>
             <div v-if="!queue.length" class="empty">播放的歌曲会出现在这里</div>
           </template>
         </div>
@@ -192,7 +192,7 @@
         <div class="fav-main">
           <template v-if="hisView==='song'">
             <div class="result-bar"><span class="result-title">最近播放</span><span class="result-count">{{ historySongs.length }} 首</span></div>
-            <song-table :songs="historySongs" :current="current" :favorites="favorites" @play="playSong" @fav="toggleFav" @download="downloadSong"></song-table>
+            <song-table :touch="isTouch" :songs="historySongs" :current="current" :favorites="favorites" @play="playSong" @fav="toggleFav" @download="downloadSong"></song-table>
             <div v-if="!historySongs.length" class="empty">还没有播放记录，播放歌曲后会自动记录</div>
           </template>
           <template v-else>
@@ -218,15 +218,15 @@
           <span :class="{on:dlFilter==='downloading'}" @click="dlFilter='downloading'">正在下载</span>
           <span :class="{on:dlFilter==='done'}" @click="dlFilter='done'">下载完成</span>
           <span :class="{on:dlFilter==='error'}" @click="dlFilter='error'">失败</span>
-          <span class="dl-dir" @click="openDownloadDir">📂 打开下载目录</span>
+          <span class="dl-dir" @click="openDownloadDir">{{ isEmbedded ? '📁 查看保存位置' : '📂 打开下载目录' }}</span>
         </div>
-        <div class="dl-dir-bar">下载目录：<code>{{ downloadDir }}</code> <button class="mini-btn" @click="chooseDownloadDir">更改</button></div>
+        <div class="dl-dir-bar">下载目录：<code>{{ downloadDir }}</code> <button class="mini-btn" @click="chooseDownloadDir">{{ isEmbedded ? '选择目录' : '更改' }}</button><button class="mini-btn" v-if="isEmbedded && androidDlName" @click="resetDownloadDir">恢复默认</button></div>
         <div class="dl-table-head"><span>#</span><span>歌曲名</span><span>艺术家</span><span>品质</span><span>状态</span><span>操作</span></div>
         <div class="dl-row" v-for="(d,i) in filteredDownloads" :key="d.key">
           <span>{{ i+1 }}</span><span>{{ d.name }}</span><span>{{ d.artists }}</span>
           <span class="dl-q">{{ d.quality }}</span><span :class="['dl-status', d.status]">{{ d.statusText }}</span>
           <span>
-            <a :href="d.path?('file:///'+d.path):d.href" v-if="d.path||d.href" class="dl-link" @click.prevent="d.path?openDownloadDir():null">{{ d.path?'打开文件':'重新下载' }}</a>
+            <a :href="d.path?('file:///'+d.path):d.href" v-if="d.path||d.href" class="dl-link" @click.prevent="openDownloadDir">{{ isEmbedded ? '查看位置' : (d.path?'打开文件':'重新下载') }}</a>
             <button class="mini-btn" v-if="d.status==='error'" @click="retryDownload(d)">重试</button>
           </span>
         </div>
@@ -365,7 +365,7 @@
             <div class="about-card">
               <div class="about-logo">✦</div>
               <div class="about-name">星河音乐 Xinghe Music</div>
-              <div class="about-ver">v2.1.1 · 跨平台音乐客户端</div>
+              <div class="about-ver">v2.2.0 · 跨平台音乐客户端</div>
               <p>支持网易云 / QQ / 汽水 / 喜马拉雅 歌单导入、多音源播放链接解析、自定义音源、本地收藏/历史/下载。参考落雪音乐客户端架构设计。</p>
               <p class="about-tip">仅供个人学习研究，请尊重音乐版权，支持正版。</p>
             </div>
@@ -388,11 +388,11 @@
         </div>
         <div class="player-time">{{ fmtTime(curTime) }} / {{ fmtTime(duration) }}</div>
         <div class="player-controls">
-          <button class="pc-btn" @click="cycleMode" :title="'播放模式：'+modeLabel"><Icon :name="modeIconName" :size="18"/></button>
+          <button class="pc-btn pc-optional" @click="cycleMode" :title="'播放模式：'+modeLabel"><Icon :name="modeIconName" :size="18"/></button>
           <button class="pc-btn" @click="prev" title="上一曲"><Icon name="prev" :size="20"/></button>
           <button class="play-btn" @click="togglePlay" :title="playing?'暂停':'播放'"><Icon :name="playing?'pause':'play'" :size="18"/></button>
           <button class="pc-btn" @click="next" title="下一曲"><Icon name="next" :size="20"/></button>
-          <button class="pc-btn" :class="{on:isFav(current)}" @click="toggleFav(current)" title="收藏"><Icon name="heart" :size="18" :fill="isFav(current)"/></button>
+          <button class="pc-btn pc-optional" :class="{on:isFav(current)}" @click="toggleFav(current)" title="收藏"><Icon name="heart" :size="18" :fill="isFav(current)"/></button>
         </div>
         <div class="player-actions">
           <button class="pa-btn" @click="muted=!muted; applyVolume()" :title="muted?'取消静音':'静音'"><Icon :name="muted?'mute':'volume'" :size="17"/></button>
@@ -407,7 +407,7 @@
     <div class="fs-bg" v-if="current && current.pic" :style="{backgroundImage:'url('+proxyImg(current.pic)+')'}"></div>
     <div class="fs-bg-mask"></div>
     <div class="fs-head">
-      <span class="fs-back" @click="showFull=false"><Icon name="chevron" :size="18"/> 收起</span>
+      <span class="fs-back" @click="showFull=false"><Icon name="chevron" :size="18"></Icon> 收起</span>
       <span class="fs-head-title">{{ current && current.name }}</span>
       <span></span>
     </div>
@@ -466,16 +466,16 @@
           <div class="pld-creator">{{ detailPlaylist.creator || '星河音乐' }} · {{ detailPlaylist.songs.length }} 首 · {{ platformLabel(detailPlaylist.platform) }}</div>
           <div class="pld-desc">{{ detailPlaylist.description }}</div>
           <div class="pld-actions">
-            <button class="btn-green" @click="playSong(detailPlaylist.songs[0], detailPlaylist.songs)" v-if="detailPlaylist.songs.length">▶ 播放</button>
-            <button class="btn-outline" @click="saveDetailPlaylist">♡ 收藏歌单</button>
-            <button class="btn-outline" @click="downloadAll">⇩ 全部下载</button>
-            <button class="btn-outline" @click="detailPlaylist=null">返回</button>
+            <button class="btn-green" @click="playSong(detailPlaylist.songs[0], detailPlaylist.songs)" v-if="detailPlaylist.songs.length"><Icon name="play" :size="13" :fill="true"></Icon> 播放</button>
+            <button class="btn-outline" @click="saveDetailPlaylist"><Icon name="heart" :size="14"></Icon> 收藏歌单</button>
+            <button class="btn-outline" @click="downloadAll"><Icon name="download" :size="14"></Icon> 全部下载</button>
+            <button class="btn-outline pld-back" @click="detailPlaylist=null">返回</button>
           </div>
         </div>
         <span class="modal-x" @click="detailPlaylist=null">✕</span>
       </div>
       <div class="pld-body">
-        <song-table :songs="detailPlaylist.songs" :current="current" :favorites="favorites" @play="playSong" @fav="toggleFav" @download="downloadSong"></song-table>
+        <song-table :touch="isTouch" :songs="detailPlaylist.songs" :current="current" :favorites="favorites" @play="playSong" @fav="toggleFav" @download="downloadSong"></song-table>
       </div>
     </div>
   </div>

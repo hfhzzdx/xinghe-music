@@ -33,11 +33,11 @@ const Icon = {
 
 // ---------- 歌曲表格组件 ----------
 const SongTable = {
-  props: { songs: Array, current: Object, favorites: Array },
+  props: { songs: Array, current: Object, favorites: Array, touch: Boolean },
   emits: ['play', 'fav', 'download'],
   template: `
     <div class="song-table">
-      <div class="st-head"><span>#</span><span>歌曲名</span><span>艺术家</span><span>专辑名</span><span>时长</span><span>操作</span></div>
+      <div class="st-head"><span class="st-h-idx">#</span><span>歌曲名</span><span>艺术家</span><span class="st-h-album">专辑名</span><span class="st-h-dur">时长</span><span class="st-h-ops">操作</span></div>
       <div class="st-row" v-for="(s,i) in songs" :key="(s.id||'')+'_'+s.name+'_'+i"
            :class="{playing: current && current.name===s.name && current.id===s.id}"
            @dblclick="$emit('play', s, songs)" @click.left="rowClick(s, songs, i)">
@@ -62,7 +62,8 @@ const SongTable = {
     function isFav(s) { return (props.favorites || []).some(x => x.name === s.name && x.id === s.id) }
     let lastClick = { t: 0, i: -1 }
     function rowClick(s, list, i) {
-      // 单击选中不高亮播放，双击才播放；这里用 300ms 内二次点击模拟双击（兼容）
+      // 触屏设备单击即播放；桌面端单击选中、双击播放（300ms 内二次点击模拟双击）
+      if (props.touch) { emit('play', s, list); return }
       const now = Date.now()
       if (now - lastClick.t < 320 && lastClick.i === i) { emit('play', s, list); lastClick.t = 0 }
       else { lastClick.t = now; lastClick.i = i }
@@ -113,6 +114,19 @@ const app = createApp({
     // 安卓端（Capacitor）：使用内嵌解析引擎，无需任何代理服务
     const isNativeCap = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform())
     const isEmbedded = isNativeCap && !!window.XingheEmbedded
+    // 触屏设备（手机）：歌曲行单击即播放
+    const isTouch = isNativeCap || !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches)
+    // 安卓原生下载插件（自定义 Capacitor 插件 XingheDownload）
+    function nativeDownloadPlugin(){
+      const C = window.Capacitor
+      if(!C) return null
+      try{
+        if(C.Plugins && C.Plugins.XingheDownload) return C.Plugins.XingheDownload
+        if(typeof C.registerPlugin === 'function') return C.registerPlugin('XingheDownload')
+      }catch(e){}
+      return null
+    }
+    const androidDlName = ref(loadLS('androidDlName',''))
 
     // 设置
     const allSettingGroups = [
@@ -417,22 +431,57 @@ const app = createApp({
       saveLS('favorites',favorites.value)
     }
 
-    // ---------- 下载（桌面端直接保存到目录） ----------
+    // ---------- 下载（桌面端/安卓端均直接保存到目录） ----------
     const filteredDownloads = computed(()=>downloads.value.filter(d=>dlFilter.value==='all'||d.status===dlFilter.value))
     async function refreshDownloadDir(){
       if(isElectron){
         try{ downloadDir.value=await window.desktopAPI.getDownloadDir() }
         catch(e){ downloadDir.value='默认下载目录' }
-      }else if(isEmbedded){ downloadDir.value='安卓端（暂不支持保存到本地）' }
+      }else if(isEmbedded){
+        const plugin = nativeDownloadPlugin()
+        if(plugin && typeof plugin.getDirectory === 'function'){
+          try{
+            const d = await plugin.getDirectory()
+            if(d && d.name){ downloadDir.value = d.name; androidDlName.value = d.custom ? d.name : ''; saveLS('androidDlName', androidDlName.value) }
+          }catch(e){ downloadDir.value = androidDlName.value || '下载/星河音乐' }
+        }else{
+          downloadDir.value = androidDlName.value || '下载/星河音乐'
+        }
+      }
       else{ downloadDir.value='浏览器模式（走下载链接）' }
     }
     async function chooseDownloadDir(){
       if(isElectron){
         const dir=await window.desktopAPI.chooseDownloadDir()
         if(dir){downloadDir.value=dir;showToast('下载目录已设为：'+dir)}
-      }else{showToast('浏览器模式不支持选择目录，请使用桌面端')}
+      }else if(isEmbedded){
+        const plugin = nativeDownloadPlugin()
+        if(!plugin || typeof plugin.chooseDirectory !== 'function'){ showToast('当前版本不支持选择目录，请更新 APK'); return }
+        try{
+          const d = await plugin.chooseDirectory()
+          if(d && d.name){
+            downloadDir.value = d.name; androidDlName.value = d.name; saveLS('androidDlName', d.name)
+            showToast('下载目录已设为：'+d.name)
+          }
+        }catch(e){
+          const msg = (e && (e.message || e.errorMessage)) || ''
+          if(!/取消|cancel/i.test(msg)) showToast('选择目录失败：'+(msg||'未知错误'))
+        }
+      }else{showToast('浏览器模式不支持选择目录，请使用桌面端或安卓端')}
     }
-    function openDownloadDir(){ if(isElectron){window.desktopAPI.openDownloadDir()} }
+    async function resetDownloadDir(){
+      if(!isEmbedded) return
+      const plugin = nativeDownloadPlugin()
+      try{
+        if(plugin && typeof plugin.resetDirectory === 'function') await plugin.resetDirectory()
+        downloadDir.value = '下载/星河音乐'; androidDlName.value = ''; saveLS('androidDlName','')
+        showToast('已恢复默认下载目录：下载/星河音乐')
+      }catch(e){ showToast('恢复默认失败') }
+    }
+    function openDownloadDir(){
+      if(isElectron){ window.desktopAPI.openDownloadDir() }
+      else if(isEmbedded){ showToast('文件保存在：' + (downloadDir.value || '下载/星河音乐')) }
+    }
 
     async function saveDownloadTask(item, s, quality){
       try{
@@ -442,22 +491,49 @@ const app = createApp({
           const res=await window.desktopAPI.saveDownload({url:d.data.url,name:s.name,artists:s.artists,id:s.id||'',platform:s.platform||'wy',quality:d.data.quality||quality})
           if(res.ok){item.status='done';item.statusText='已完成';item.path=res.path}
           else{item.status='error';item.statusText=res.error||'保存失败'}
+        }else if(isEmbedded){
+          const plugin = nativeDownloadPlugin()
+          if(!plugin || typeof plugin.download !== 'function') throw new Error('当前客户端版本不支持下载，请安装新版 APK')
+          const realQ = d.data.quality || quality
+          const ext = /flac|ape|wav|lossless/i.test(realQ) ? '.flac' : '.mp3'
+          const safe = String(s.name||'歌曲').replace(/[\\/:*?"<>|]/g,'_')
+          const artist = String(s.artists||s.artist||'').replace(/[\\/:*?"<>|]/g,'_').slice(0,40)
+          const filename = safe + (artist ? (' - ' + artist) : '') + ext
+          const mime = ext === '.flac' ? 'audio/flac' : 'audio/mpeg'
+          item.statusText = '正在下载…'
+          let res
+          try{
+            res = await plugin.download({url:d.data.url, filename, mime})
+          }catch(err1){
+            // 直链可能过期（410），强制刷新重新解析后重试一次
+            const d2 = await api('/api/url',{id:s.id||'',name:s.name,artists:s.artists||'',album:s.album||'',platform:s.platform||'wy',quality,refresh:'1'})
+            if(d2.code!==0 || !d2.data || !d2.data.url) throw err1
+            res = await plugin.download({url:d2.data.url, filename, mime})
+          }
+          if(res && res.ok){
+            item.status='done';item.statusText='已完成'
+            item.path = res.path || filename
+            item.href = ''
+          }else throw new Error('保存失败')
         }else{
           // 浏览器模式：生成下载链接，由用户确认保存位置
           item.href='/api/download?id='+encodeURIComponent(s.id||'')+'&name='+encodeURIComponent(s.name)+'&artists='+encodeURIComponent(s.artists||'')+'&platform='+encodeURIComponent(s.platform||'wy')+'&quality='+encodeURIComponent(quality)
           item.status='done';item.statusText='点击下载'
           const a=document.createElement('a');a.href=item.href;a.download=s.name;document.body.appendChild(a);a.click();a.remove()
         }
-      }catch(e){item.status='error';item.statusText=e.message||'下载失败'}
+      }catch(e){
+        item.status='error';item.statusText=(e && (e.message || e.errorMessage)) || e.message || '下载失败'
+      }
       saveLS('downloads',downloads.value)
     }
     async function downloadSong(s){
-      if(isEmbedded){ showToast('安卓端暂不支持保存到本地文件，可在电脑端下载'); return }
       const q=dlQuality.value
-      const item={key:Date.now()+'_'+Math.random().toString(36).slice(2,6),name:s.name,artists:s.artists||'',quality:q,status:'downloading',statusText:'解析音源…',href:'',path:''}
+      const item={key:Date.now()+'_'+Math.random().toString(36).slice(2,6),id:s.id||'',name:s.name,artists:s.artists||'',platform:s.platform||'wy',quality:q,status:'downloading',statusText:'解析音源…',href:'',path:''}
       downloads.value.unshift(item);saveLS('downloads',downloads.value)
       showToast('开始下载：'+s.name)
       await saveDownloadTask(item,s,q)
+      if(item.status==='done') showToast('下载完成：'+s.name)
+      else if(item.status==='error') showToast('下载失败：'+item.statusText)
     }
     function retryDownload(d){
       d.status='downloading';d.statusText='重试中…';saveLS('downloads',downloads.value)
@@ -465,8 +541,9 @@ const app = createApp({
     }
     async function downloadAll(){
       const pl=detailPlaylist.value; if(!pl||!pl.songs.length)return
-      showToast('开始批量下载 '+pl.songs.length+' 首（后台进行）')
+      showToast('开始批量下载 '+pl.songs.length+' 首（后台顺序进行）')
       for(const s of pl.songs){ await downloadSong(s) }
+      showToast('批量下载结束')
     }
 
     // ---------- 自定义音源导入 ----------
@@ -665,12 +742,12 @@ const app = createApp({
       hallSort, hallCat, hallPlaylists, showCats, hallLoading, categories, pickCat,
       ranks, curRank, rankSongs, favView, favorites, savedPlaylists,
       hisView, historySongs, historyPlaylists, clearHistory, removeHistoryPl, fmtDate,
-      downloads, dlFilter, filteredDownloads, downloadDir, refreshDownloadDir, chooseDownloadDir, openDownloadDir, retryDownload, downloadAll,
+      downloads, dlFilter, filteredDownloads, downloadDir, androidDlName, refreshDownloadDir, chooseDownloadDir, resetDownloadDir, openDownloadDir, retryDownload, downloadAll,
       settingGroups, curSetting, builtinSources, themes, theme, curThemeLabel, showAnim, minToTray, quality, dlQuality,
       playMode, playCfg, qualityCfg, qualityLabel, customSources, sourceUrl, sourceMsg, sourceErr, srcImporting,
       importSourceUrl, onSourceFile, toggleSource, removeSource,
       bgImage, bgUrl, bgStyle, pickBgFile, onBgFile, applyBgUrl, clearBg, bgFileInput, sourceFileInput, pickSourceFile,
-      serverUrl, serverOk, isElectron, isEmbedded,
+      serverUrl, serverOk, isElectron, isEmbedded, isTouch, androidDlName,
       current, queue, playing, curTime, duration, progress, volume, muted, seekVal, showFull, resolvedQuality,
       modeIconName, modeLabel, detailPlaylist,
       lyrics, lyricLoading, lyricIndex, lrcBox, setLrcEl, seekLyric,

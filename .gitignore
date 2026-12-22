@@ -10,3 +10,4 @@ _preview_check.html
 npm-debug.log*
 # 运行时用户数据（自定义音源等），不应入库
 server/data/
+.signing/
