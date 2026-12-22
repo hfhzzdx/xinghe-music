@@ -1,6 +1,6 @@
 # 星河音乐 · Xinghe Music
 
-参考落雪音乐（LX Music）架构与界面设计的跨平台音乐客户端。**v2.2**。Windows amd64 安装包与 Android arm64 已签名 APK 均已发布，**双端安装后直接使用，无需启动任何代理服务、无需填写任何代理地址**。
+参考落雪音乐（LX Music）架构与界面设计的跨平台音乐客户端。**v2.3**。Windows amd64 安装包与 Android arm64 已签名 APK 均已发布，**双端安装后直接使用，无需启动任何代理服务、无需填写任何代理地址**。
 
 ## 界面（落雪风格）
 
@@ -19,10 +19,10 @@
 
 ## 功能
 
-- 🔍 **搜索**：网易云 + 酷我双音源，多音源标签切换
-- 📋 **歌单导入**：支持**网易云 / QQ音乐 / 汽水音乐 / 喜马拉雅**分享链接（含 `163cn.tv` 短链）自动识别；网易完整曲目补全（实测「我喜欢的音乐」511 首、「日推」70 首），喜马拉雅专辑曲目的实测可解析
+- 🔍 **搜索**：网易云 + 酷我双音源，多音源标签切换；支持「歌曲 / 歌单」双视图（歌单搜索 type=1000，点击直接打开歌单）；自动过滤 KTV / 翻唱 / 伴奏 / 钢琴版 / DJ 版等翻录结果
+- 📋 **歌单导入**：支持**网易云 / QQ音乐 / 汽水音乐 / 喜马拉雅**分享链接（含 `163cn.tv` 短链、QQ 新版 `i2.y.qq.com/n3/.../playlist.html?id=` 与 `y.qq.com/n/ryqq_v2/playlist/{id}` 链接；QQ 走 musicu.fcg `uniform_get_Dissinfo`，支持 1000+ 首歌单分页补全）自动识别；网易完整曲目补全（实测「我喜欢的音乐」511 首、「日推」70 首），喜马拉雅专辑曲目的实测可解析
 - 📀 **音乐馆 / 排行榜**：歌单广场分类浏览、66 个官方榜单
-- ▶️ **播放**：flac/320k/128k 音质降级、多源兜底、真实直链解析、播放模式记忆
+- ▶️ **播放**：flac/320k/128k 音质降级、多源兜底、真实直链解析、播放模式记忆；**断线/缓冲自动恢复**——播放中网络中断、直链失效或缓冲卡住超过 9 秒时自动重连并从原进度续播（最多 5 次，逐次强制刷新直链，恢复联网立即重试），仍失败才按设置跳下一首
 - 🎤 **歌词**：网易歌词（按歌曲 ID 直取，无 ID 时自动按歌名/歌手匹配），LRC 解析、时间同步、滚动高亮、点击歌词行跳转
 - ♥ **收藏 / 歌单保存**：本地 localStorage 持久化
 - ◷ **历史**：最近播放/最近歌单自动记录
@@ -72,7 +72,7 @@ Windows 桌面端：
 - 安卓端仓库 Releases：<https://github.com/hfhzzdx/xinghe-music-android/releases>
 - （本仓库 Releases 只发布 **Windows 桌面端** 产物，不含安卓包）
 
-下载 `XingheMusic-2.2.0-android-arm64.apk`（arm64，高通8/现代安卓手机通用）或 `XingheMusic-2.2.0-android-universal.apk` 通用包，传到手机安装即可（如提示请允许「安装未知来源应用」）。
+下载 `XingheMusic-2.3.0-android-arm64.apk`（arm64，高通8/现代安卓手机通用）或 `XingheMusic-2.3.0-android-universal.apk` 通用包，传到手机安装即可（如提示请允许「安装未知来源应用」）。
 
 **功能（与桌面端一致，开箱即用）**：
 
@@ -107,6 +107,8 @@ node server/index.js 8765
 
 - `https://music.163.com/m/playlist?id=558741684&creatorId=393678666`
 - `https://163cn.tv/bmMW5N2c`（短链自动跳转）
+- `https://y.qq.com/n/ryqq_v2/playlist/7709482046`（QQ 音乐新版链接）
+- `https://i2.y.qq.com/n3/other/pages/details/playlist.html?platform=11&id=778429904`（QQ 音乐 App 分享链接）
 - 完整分享文本「分享xxx: https://... (来自@网易云音乐)」
 
 ## 打包 Windows exe (amd64)
@@ -154,7 +156,8 @@ npm run build:win       # 产物在 dist/，含安装包
 | `GET /api/health` | 健康检查 |
 | `GET /api/share?url=` | 解析分享链接 |
 | `GET /api/playlist?url=` 或 `?id=&platform=` | 导入歌单完整曲目 |
-| `GET /api/search?q=&source=wy\|kw&limit=` | 搜索（网易/酷我） |
+| `GET /api/search?q=&source=wy\|kw&limit=` | 搜索歌曲（网易/酷我，自动过滤 KTV/翻唱/试听等） |
+| `GET /api/search?q=&type=playlist&limit=` | 搜索歌单（网易云） |
 | `GET /api/toplist` | 官方排行榜列表 |
 | `GET /api/categories` | 歌单分类标签 |
 | `GET /api/playlists?cat=&order=&limit=&offset=` | 歌单广场 |

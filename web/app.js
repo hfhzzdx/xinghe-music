@@ -86,6 +86,7 @@ const app = createApp({
     const keyword = ref(''); const lastKeyword = ref('')
     const searched = ref(false); const searching = ref(false)
     const searchResults = ref([])
+    const searchPlaylists = ref([])
     const shareUrl = ref(''); const importMsg = ref(''); const importErr = ref(false)
     const importing = ref(false); const showImportModal = ref(false)
     const toast = ref(''); let toastTimer
@@ -318,7 +319,7 @@ const app = createApp({
       const kw = keyword.value.trim()
       if(!kw){
         searchSeq++
-        lastKeyword.value=''; searched.value=false; searching.value=false; searchResults.value=[]
+        lastKeyword.value=''; searched.value=false; searching.value=false; searchResults.value=[]; searchPlaylists.value=[]
         return
       }
       if(tab.value!=='search') tab.value='search'
@@ -326,10 +327,15 @@ const app = createApp({
       lastKeyword.value=kw; searched.value=true; searching.value=true
       try{
         const src = ['kw','kw2'].includes(curSource.value) ? 'kw' : 'wy'
-        const d=await api('/api/search',{q:kw,limit:30,source:src})
+        // 歌曲与歌单并行搜索
+        const [songRes, plRes] = await Promise.all([
+          api('/api/search',{q:kw,limit:30,source:src}).catch(e=>({code:-1,message:'连接服务失败'})),
+          api('/api/search',{q:kw,type:'playlist',limit:30}).catch(()=>({code:-1}))
+        ])
         if(seq!==searchSeq) return
-        if(d.code===0){searchResults.value=d.data.songs;serverOk.value=true}
-        else showToast(d.message||'搜索失败')
+        if(songRes.code===0){ searchResults.value=songRes.data.songs; serverOk.value=true }
+        else { searchResults.value=[]; showToast(songRes.message||'搜索失败') }
+        searchPlaylists.value = (plRes.code===0 && plRes.data && Array.isArray(plRes.data.list)) ? plRes.data.list : []
       }catch(e){
         if(seq===searchSeq){showToast('连接服务失败');serverOk.value=false}
       }
@@ -602,32 +608,101 @@ const app = createApp({
       }}catch(e){}
     }
 
-    // ---------- 播放 ----------
+    // ---------- 播放（含断线 / 缓冲卡死自动恢复） ----------
+    const MAX_RETRY = 5
+    const buffering = ref(false); const bufferingText = ref('')
+    let playGen = 0, wantPlaying = false, retryCount = 0, retryTimer = null
+    let lastPos = 0, lastProgressAt = 0
+
+    function setBuffering(on, text){ buffering.value = !!on; bufferingText.value = text || '' }
+    function clearRetryTimer(){ if(retryTimer){ clearTimeout(retryTimer); retryTimer = null } }
+    function buildUrlParams(s, refresh){
+      const p = { id:s.id||'', name:s.name, artists:s.artists||'', album:s.album||'', platform:s.platform||'wy', quality:quality.value }
+      if(refresh) p.refresh = '1'
+      return p
+    }
+    function scheduleRecovery(s, err, atPos){
+      if(!wantPlaying || !s || retryTimer) return
+      if(retryCount >= MAX_RETRY){
+        wantPlaying = false; playing.value = false
+        clearRetryTimer(); setBuffering(false)
+        resolvedQuality.value = '播放失败'
+        showToast('播放失败：' + ((err && err.message) || '网络异常'))
+        if(playCfg.value.autoNextOnError && queue.value.length > 1) next()
+        return
+      }
+      retryCount++
+      const delay = Math.min(8000, 1000 * retryCount)
+      const pos = atPos != null ? atPos : (lastPos || 0)
+      const tip = retryCount === 1 ? '网络中断，' : '正在重连（' + retryCount + '/' + MAX_RETRY + '），'
+      setBuffering(true, tip + Math.round(delay/1000) + '秒后自动重试')
+      retryTimer = setTimeout(() => {
+        retryTimer = null
+        if(!wantPlaying || current.value !== s) return
+        startPlay(s, { resumeAt: pos, refresh: retryCount >= 2, silent: true, retry: true })
+      }, delay)
+    }
+    async function startPlay(s, opts){
+      opts = opts || {}
+      const gen = ++playGen
+      if(!opts.retry){ retryCount = 0; clearRetryTimer() }
+      wantPlaying = true
+      lastPos = opts.resumeAt || 0
+      lastProgressAt = Date.now()
+      if(!opts.silent){ resolvedQuality.value = '正在解析音源…'; setBuffering(false) }
+      try{
+        const d = await api('/api/url', buildUrlParams(s, !!opts.refresh))
+        if(gen !== playGen) return
+        if(d.code !== 0 || !d.data || !d.data.url) throw new Error((d && d.message) || '无法解析播放链接')
+        resolvedQuality.value = (d.data.quality||'').toUpperCase() + ' · ' + (d.data.source||'')
+        serverOk.value = true
+        audio.src = d.data.url
+        audio.volume = muted.value ? 0 : volume.value
+        const seekTo = opts.resumeAt || 0
+        if(seekTo > 0){
+          const onMeta = () => {
+            if(gen !== playGen) return
+            try{ if(!isFinite(audio.duration) || seekTo < audio.duration - 0.5) audio.currentTime = seekTo }catch(e){}
+          }
+          audio.addEventListener('loadedmetadata', onMeta, { once:true })
+        }
+        await audio.play()
+        if(gen !== playGen) return
+        playing.value = true
+        retryCount = 0
+        lastPos = audio.currentTime || 0
+        lastProgressAt = Date.now()
+        setBuffering(false)
+      }catch(err){
+        if(gen !== playGen) return
+        if(err && err.name === 'NotAllowedError'){
+          wantPlaying = false; playing.value = false; setBuffering(false)
+          resolvedQuality.value = '点击播放'
+          return
+        }
+        scheduleRecovery(s, err, opts.resumeAt)
+      }
+    }
     async function playSong(s,list){
       current.value=s;queue.value=list||[s]
       addHistorySong(s)
       loadLyric(s)
-      await resolveAndPlay(s)
-    }
-    async function resolveAndPlay(s){
-      resolvedQuality.value='正在解析音源…'
-      try{
-        const d=await api('/api/url',{
-          id:s.id||'',name:s.name,artists:s.artists||'',album:s.album||'',
-          platform:(s.platform==='kw'?'kw':'wy'), quality:quality.value
-        })
-        if(d.code===0&&d.data.url){
-          audio.src=d.data.url;audio.volume=muted.value?0:volume.value
-          await audio.play();playing.value=true
-          resolvedQuality.value=(d.data.quality||'').toUpperCase()+' · '+d.data.source
-          serverOk.value=true
-        }else{resolvedQuality.value='解析失败';showToast(d.message||'无法解析播放链接')}
-      }catch(e){resolvedQuality.value='解析失败';showToast('连接服务失败');serverOk.value=false}
+      await startPlay(s, {})
     }
     function togglePlay(){
       if(!current.value)return
-      if(playing.value){audio.pause();playing.value=false}
-      else audio.play().then(()=>playing.value=true).catch(()=>{})
+      if(wantPlaying){
+        wantPlaying=false; playing.value=false
+        clearRetryTimer(); setBuffering(false)
+        try{ audio.pause() }catch(e){}
+      }else{
+        wantPlaying=true; playing.value=true
+        if(audio.src && !audio.error){
+          audio.play().catch(()=>{ startPlay(current.value, { resumeAt: lastPos || audio.currentTime || 0, silent:true }) })
+        }else{
+          startPlay(current.value, { resumeAt: lastPos || 0, refresh:true })
+        }
+      }
     }
     function next(){
       if(!queue.value.length)return
@@ -645,14 +720,51 @@ const app = createApp({
       if(n)playSong(n,queue.value)
     }
     function cycleMode(){modeIdx.value=(modeIdx.value+1)%modes.length;playMode.value=modeIdx.value;saveAllCfg();showToast('播放模式：'+modeLabel.value)}
-    function onSeek(){if(duration.value){audio.currentTime=seekVal.value;curTime.value=seekVal.value}}
-    function onSeekClick(e){if(!duration.value)return;const r=e.currentTarget.getBoundingClientRect();const p=(e.clientX-r.left)/r.width;audio.currentTime=p*duration.value}
+    function onSeek(){if(duration.value){audio.currentTime=seekVal.value;curTime.value=seekVal.value;lastPos=seekVal.value;lastProgressAt=Date.now()}}
+    function onSeekClick(e){if(!duration.value)return;const r=e.currentTarget.getBoundingClientRect();const p=(e.clientX-r.left)/r.width;const t=p*duration.value;audio.currentTime=t;lastPos=t;lastProgressAt=Date.now()}
     function applyVolume(){audio.volume=muted.value?0:volume.value;if(playCfg.value.rememberVolume){playCfg.value.defaultVolume=volume.value;saveLS('playCfg',playCfg.value)}}
 
-    audio.addEventListener('timeupdate',()=>{curTime.value=audio.currentTime;seekVal.value=Math.floor(audio.currentTime)})
+    audio.addEventListener('timeupdate',()=>{
+      curTime.value=audio.currentTime;seekVal.value=Math.floor(audio.currentTime)
+      // 播放中且进度确实推进 → 认为网络正常
+      if(wantPlaying && !audio.paused && !audio.seeking){
+        if(Math.abs(audio.currentTime-lastPos) > 0.05 || Date.now()-lastProgressAt > 2000){
+          lastPos=audio.currentTime;lastProgressAt=Date.now()
+          if(buffering.value && !retryTimer) setBuffering(false)
+        }
+      }
+    })
     audio.addEventListener('loadedmetadata',()=>{duration.value=audio.duration||0})
+    audio.addEventListener('playing',()=>{ if(!retryTimer){ setBuffering(false); if(wantPlaying) playing.value=true } })
+    audio.addEventListener('canplay',()=>{ if(!retryTimer) setBuffering(false) })
+    audio.addEventListener('waiting',()=>{ if(wantPlaying && !retryTimer) setBuffering(true,'缓冲中…') })
     audio.addEventListener('ended',()=>{if(modeIdx.value===1){audio.currentTime=0;audio.play()}else next()})
-    audio.addEventListener('error',()=>{if(current.value){showToast('音频加载失败');if(playCfg.value.autoNextOnError)next()}})
+    audio.addEventListener('error',()=>{
+      if(!current.value || !wantPlaying) return
+      const code = audio.error && audio.error.code
+      if(code === 1) return // 切歌/暂停导致的 abort，忽略
+      scheduleRecovery(current.value, new Error(code === 4 ? '音频地址失效' : '音频加载失败'), lastPos)
+    })
+
+    // 看门狗：播放中进度超过 9 秒不推进（缓冲卡死/断网）自动重连续播
+    setInterval(()=>{
+      if(!wantPlaying || !current.value || retryTimer) return
+      if(audio.paused || audio.ended) return
+      const idle = Date.now() - lastProgressAt
+      if(idle > 60000){ lastProgressAt = Date.now(); return } // 系统休眠唤醒，不误判
+      if(idle > 9000){
+        scheduleRecovery(current.value, new Error('缓冲超时'), lastPos)
+      } else if(idle > 2500 && !buffering.value){
+        setBuffering(true, '缓冲中…')
+      }
+    }, 1500)
+    // 网络恢复时立即触发一次重连，不必等定时器
+    window.addEventListener('online', ()=>{
+      if(wantPlaying && current.value && retryTimer){
+        clearRetryTimer()
+        startPlay(current.value, { resumeAt: lastPos || 0, refresh: retryCount >= 1, silent: true, retry: true })
+      }
+    })
 
     // ---------- 歌词 ----------
     const lyrics = ref([]); const lyricLoading = ref(false); const lrcBox = ref(null)
@@ -704,7 +816,7 @@ const app = createApp({
     function seekLyric(l){
       if(!l) return
       const t = (duration.value && duration.value>0) ? Math.min(l.t, Math.max(0, duration.value-0.2)) : l.t
-      audio.currentTime=t; curTime.value=t
+      audio.currentTime=t; curTime.value=t; lastPos=t; lastProgressAt=Date.now()
     }
     function scrollToLyric(i,smooth){
       const box=lrcBox.value, el=lrcEls[i]
@@ -737,7 +849,7 @@ const app = createApp({
     })
 
     return {
-      tab, go, sources, curSource, searchView, keyword, lastKeyword, searched, searching, searchResults,
+      tab, go, sources, curSource, searchView, keyword, lastKeyword, searched, searching, searchResults, searchPlaylists,
       shareUrl, importMsg, importErr, importing, showImportModal, toast, platformLabel,
       hallSort, hallCat, hallPlaylists, showCats, hallLoading, categories, pickCat,
       ranks, curRank, rankSongs, favView, favorites, savedPlaylists,
@@ -748,7 +860,7 @@ const app = createApp({
       importSourceUrl, onSourceFile, toggleSource, removeSource,
       bgImage, bgUrl, bgStyle, pickBgFile, onBgFile, applyBgUrl, clearBg, bgFileInput, sourceFileInput, pickSourceFile,
       serverUrl, serverOk, isElectron, isEmbedded, isTouch, androidDlName,
-      current, queue, playing, curTime, duration, progress, volume, muted, seekVal, showFull, resolvedQuality,
+      current, queue, playing, curTime, duration, progress, volume, muted, seekVal, showFull, resolvedQuality, buffering, bufferingText,
       modeIconName, modeLabel, detailPlaylist,
       lyrics, lyricLoading, lyricIndex, lrcBox, setLrcEl, seekLyric,
       apiBase, proxyImg, checkServer, saveSettings, saveAllCfg, setTheme, notifyDesktop, switchSource,

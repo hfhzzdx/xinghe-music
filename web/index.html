@@ -47,7 +47,7 @@
     <header class="topbar" v-if="tab==='search'">
       <div class="drag-region"></div>
       <div class="search-wrap">
-        <input v-model="keyword" @input="onKeywordInput" @keyup.enter="doSearch" class="search-input" placeholder="搜索歌曲 / 歌手 / 专辑…" type="search">
+        <input v-model="keyword" @input="onKeywordInput" @keyup.enter="doSearch" class="search-input" placeholder="搜索歌曲 / 歌手 / 专辑 / 歌单…" type="search">
         <span class="search-ico" @click="doSearch">⌕</span>
       </div>
       <div class="top-right">
@@ -72,18 +72,32 @@
             <input v-model="keyword" @input="onKeywordInput" @keyup.enter="doSearch" class="import-input" placeholder="输入歌曲名 / 歌手名，输入即搜…" type="search">
             <button class="btn-green" @click="doSearch">搜索</button>
           </div>
-          <p class="hint-sub">支持网易云音乐 · 酷我音乐双音源，输入关键词自动搜索</p>
+          <p class="hint-sub">支持网易云音乐 · 酷我音乐双音源，输入关键词自动搜索歌曲与歌单</p>
           <p class="hint-sub">歌单导入请前往「音乐馆 → 打开歌单」</p>
         </div>
         <div v-else>
           <div class="result-bar">
             <span class="result-title">“{{ lastKeyword }}” 的搜索结果</span>
             <span class="result-count" v-if="searchView==='song'">{{ searching ? '搜索中…' : searchResults.length + ' 首' }}</span>
+            <span class="result-count" v-else>{{ searching ? '搜索中…' : searchPlaylists.length + ' 个歌单' }}</span>
           </div>
           <song-table v-if="searchView==='song'" :touch="isTouch"
             :songs="searchResults" :current="current" :favorites="favorites"
             @play="playSong" @fav="toggleFav" @download="downloadSong"></song-table>
-          <div v-else class="empty">歌单搜索暂未开放，可在音乐馆浏览精选歌单</div>
+          <template v-else>
+            <div class="pl-grid search-pl-grid" v-if="searchPlaylists.length">
+              <div class="pl-card" v-for="pl in searchPlaylists" :key="pl.id" @click="openPlaylist(pl)">
+                <div class="pl-cover-wrap">
+                  <img :src="proxyImg(pl.cover)" v-if="pl.cover" class="pl-cover" alt="" loading="lazy">
+                  <div class="pl-cover-ph" v-else>♫</div>
+                  <span class="pl-playcount">▷ {{ fmtCount(pl.playCount) }}</span>
+                </div>
+                <div class="pl-title">{{ pl.name }}</div>
+                <div class="pl-meta">{{ pl.creator || '网易云音乐' }} · {{ pl.trackCount }} 首</div>
+              </div>
+            </div>
+            <div v-else class="empty">{{ searching ? '正在搜索歌单…' : '未找到相关歌单，换个关键词试试' }}</div>
+          </template>
         </div>
       </section>
 
@@ -365,8 +379,8 @@
             <div class="about-card">
               <div class="about-logo">✦</div>
               <div class="about-name">星河音乐 Xinghe Music</div>
-              <div class="about-ver">v2.2.0 · 跨平台音乐客户端</div>
-              <p>支持网易云 / QQ / 汽水 / 喜马拉雅 歌单导入、多音源播放链接解析、自定义音源、本地收藏/历史/下载。参考落雪音乐客户端架构设计。</p>
+              <div class="about-ver">v2.3.0 · 跨平台音乐客户端</div>
+              <p>支持网易云 / QQ / 汽水 / 喜马拉雅 歌单导入与歌单搜索、多音源播放链接解析、断线缓冲自动续播、自定义音源、本地收藏/历史/下载。参考落雪音乐客户端架构设计。</p>
               <p class="about-tip">仅供个人学习研究，请尊重音乐版权，支持正版。</p>
             </div>
           </template>
@@ -384,7 +398,7 @@
         <div class="player-cover-ph" v-else @click="showFull=true"><Icon name="hall" :size="20"/></div>
         <div class="player-info" @click="showFull=true">
           <div class="player-song">{{ current.name }}</div>
-          <div class="player-artist">{{ current.artists }}</div>
+          <div class="player-artist" :class="{buffering: buffering}">{{ buffering ? bufferingText : current.artists }}</div>
         </div>
         <div class="player-time">{{ fmtTime(curTime) }} / {{ fmtTime(duration) }}</div>
         <div class="player-controls">
@@ -418,7 +432,7 @@
         <div class="fs-meta">
           <div class="fs-song">{{ current && current.name }}</div>
           <div class="fs-artist">{{ current && current.artists }}</div>
-          <div class="fs-quality" v-if="resolvedQuality">{{ resolvedQuality }}</div>
+          <div class="fs-quality" v-if="buffering || resolvedQuality">{{ buffering ? bufferingText : resolvedQuality }}</div>
         </div>
       </div>
       <div class="fs-right" v-show="playCfg.showLyric">
@@ -485,8 +499,8 @@
     <div class="import-modal">
       <span class="modal-x" @click="showImportModal=false">✕</span>
       <h3>导入歌单</h3>
-      <p class="set-note">粘贴歌单分享链接，支持网易云音乐 / QQ音乐 / 汽水音乐 / 喜马拉雅</p>
-      <input v-model="shareUrl" @keyup.enter="importShareModal" class="import-input wide" placeholder="https://music.163.com/playlist?id=...">
+      <p class="set-note">粘贴歌单分享链接，支持网易云音乐 / QQ音乐（新版 i2.y.qq.com 与 y.qq.com 链接均可） / 汽水音乐 / 喜马拉雅</p>
+      <input v-model="shareUrl" @keyup.enter="importShareModal" class="import-input wide" placeholder="https://y.qq.com/n/ryqq_v2/playlist/...">
       <div class="pld-actions">
         <button class="btn-green" @click="importShareModal" :disabled="importing">{{ importing?'导入中…':'导入' }}</button>
         <button class="btn-outline" @click="showImportModal=false">取消</button>
