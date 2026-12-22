@@ -7,7 +7,7 @@
 (function (global) {
   'use strict'
 
-  const VERSION = '2.4.2'
+  const VERSION = '2.4.3'
   const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'
   const UA_MOBILE = 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36'
 
@@ -159,7 +159,8 @@
         album: (t.album || t.al).name || '',
         duration: Math.floor((t.duration || t.dt || 0) / 1000),
         pic: (t.album && t.album.picUrl || '').replace(/^http:/, 'https:')
-      }))
+      
+      })).filter(s => s.name && !isJunkSong(s) && !(s.duration > 0 && s.duration < 45))
     }
   }
 
@@ -298,6 +299,31 @@
   }
   function normKw(s) { return String(s || '').replace(/\([^)]*\)|（[^）]*）/g, '').replace(/\s+/g, '').replace(/[^\w\u4e00-\u9fa5]/g, '').toLowerCase() }
   function titleMatch(a, b) { const x = normKw(a), y = normKw(b); return !x || !y || x.indexOf(y) >= 0 || y.indexOf(x) >= 0 }
+  function decodeEnt(s) {
+    return String(s || '')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&amp;/gi, '&')
+      .replace(/\\+u0026/g, '&')
+      .replace(/&#(\d+);/g, (m, n) => { try { return String.fromCharCode(Number(n)) } catch (e) { return m } })
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;|&apos;/gi, "'")
+      .replace(/\s+/g, ' ')
+      .trim()
+  }
+  function artistMatch(target, item) {
+    const x = normKw(target).replace(/_/g, '')
+    const y = normKw(item).replace(/_/g, '')
+    if (!x || !y) return true
+    return x === y || x.indexOf(y) >= 0 || y.indexOf(x) >= 0
+  }
+  // 识别试听/铃声片段：短于 45 秒，或明显短于原曲时长（<55%）
+  function isPreviewDuration(dur, expected) {
+    const d = Number(dur) || 0, e = Number(expected) || 0
+    if (!d) return false
+    if (d < 45) return true
+    if (e >= 90 && d < e * 0.55) return true
+    return false
+  }
   async function getLyric(song) {
     const platform = song.platform || 'wy'
     let wyId = (platform === 'wy' && /^\d+$/.test(String(song.id))) ? String(song.id) : ''
@@ -436,7 +462,7 @@
         duration: Number(t.interval) || 0,
         pic: al.mid ? `https://y.gtimg.cn/music/photo_new/T002R300x300M000${al.mid}.jpg` : ''
       }
-    }).filter(s => s.name))
+    }).filter(s => s.name && !isJunkSong(s) && !(s.duration > 0 && s.duration < 45)))
     return {
       platform: 'qq', id: String(dir.id || id), name: dir.title || 'QQ歌单',
       creator: dir.host_nick || (dir.creator && dir.creator.nick) || '',
@@ -579,7 +605,7 @@
           pic: qishuiCover(v.cover_url) || qishuiCover(v.share_cover_url) || (typeof v.image_url === 'string' ? v.image_url : '') || plCover
         }
       }
-      if (s && s.name) { s.platform = 'qishui'; songs.push(s) }
+      if (s && s.name && !isJunkSong(s) && !(s.duration > 0 && s.duration < 45)) { s.platform = 'qishui'; songs.push(s) }
     }
     if (!songs.length) throw new Error('汽水歌单为空或页面结构已变化')
     return {
@@ -608,12 +634,18 @@
         const d = await fetchJson(`https://oiapi.net/api/Kuwo?msg=${encodeURIComponent(kw)}&n=1&br=${br}`, { mobile: true, timeout: 8000 })
         let url = d && d.data && d.data.url
         let apiSong = d && d.data && d.data.song
+        let apiSinger = d && d.data && d.data.singer
+        let apiTime = d && d.data && d.data.time
         if (!url && d && d.message) {
           const um = String(d.message).match(/音乐链接[：:](\S+)/); if (um) url = um[1]
           const sm = String(d.message).match(/歌名[：:]([^\n]+)/); if (sm) apiSong = sm[1].trim()
+          const gm = String(d.message).match(/歌手[：:]([^\n]+)/); if (gm) apiSinger = gm[1].trim()
         }
         if (!url) throw new Error('无链接')
         if (kw.indexOf(' ') > 0 && !titleMatch(apiSong, song.name)) throw new Error('歌曲不匹配')
+        if (apiSinger && !artistMatch(song.artists, apiSinger)) throw new Error('歌手不匹配')
+        if (isPreviewDuration(apiTime, song.duration)) throw new Error('返回试听片段')
+        if (isJunkSong({ name: apiSong || song.name, artists: apiSinger || song.artists, album: '' })) throw new Error('非原曲')
         if (!/^https?:\/\//i.test(url)) throw new Error('非法URL')
         return { url, quality: q, source: '溯音酷我' }
       } catch (e) { last = e }
@@ -626,14 +658,40 @@
     let items = []
     try {
       const d = JSON.parse(raw.text().replace(/'/g, '"'))
-      items = (d.abslist || []).map(it => ({ rid: String(it.MP3RID || '').replace('MP3_', ''), name: it.NAME || '', singer: it.ARTIST || '' })).filter(x => x.rid)
+      items = (d.abslist || []).map(it => ({
+        rid: String(it.MP3RID || '').replace(/MP3_/, ''),
+        name: decodeEnt(it.NAME || ''),
+        singer: decodeEnt(it.ARTIST || ''),
+        album: decodeEnt(it.ALBUM || ''),
+        duration: Number(it.DURATION) || 0,
+        format: String(it.FORMAT || '')
+      })).filter(x => x.rid)
     } catch (e) {
       const re = /MP3RID['":]+MP3_?(\d+)/g; let m
-      while ((m = re.exec(raw.text()))) items.push({ rid: m[1], name: '', singer: '' })
+      while ((m = re.exec(raw.text()))) items.push({ rid: m[1], name: '', singer: '', album: '', duration: 0, format: '' })
     }
     if (!items.length) throw new Error('酷我搜索无结果')
     const target = normKw(song.name)
-    const pick = items.find(x => normKw(x.name) === target) || items.find(x => normKw(x.name).indexOf(target) >= 0) || items[0]
+    const exact = (x) => !!target && normKw(x.name) === target
+    const contains = (x) => { const n = normKw(x.name); return !!target && !!n && (n.indexOf(target) >= 0 || target.indexOf(n) >= 0) }
+    // 过滤试听片段、伴奏/翻唱/铃声等；优先同歌名+同歌手+时长接近原曲的完整版本
+    const valid = items.filter(x => !isJunkSong({ name: x.name, artists: x.singer, album: x.album }) && !isPreviewDuration(x.duration, song.duration))
+    const strong = valid.filter(x => exact(x) && artistMatch(song.artists, x.singer))
+    const weak = valid.filter(x => exact(x) || contains(x))
+    const pool = strong.length ? strong : (weak.length ? weak : valid)
+    if (!pool.length) throw new Error('酷我搜索无可用原曲')
+    pool.sort((a, b) => {
+      const ea = exact(a) ? 0 : 1, eb = exact(b) ? 0 : 1
+      if (ea !== eb) return ea - eb
+      const aa = artistMatch(song.artists, a.singer) ? 0 : 1, ab = artistMatch(song.artists, b.singer) ? 0 : 1
+      if (aa !== ab) return aa - ab
+      if (song.duration && a.duration && b.duration) {
+        const da = Math.abs(a.duration - song.duration), db = Math.abs(b.duration - song.duration)
+        if (da !== db) return da - db
+      }
+      return (b.duration || 0) - (a.duration || 0)
+    })
+    const pick = pool[0]
     const conv = await fetchText(`http://antiserver.kuwo.cn/anti.s?type=convert_url&rid=${encodeURIComponent(pick.rid)}&format=mp3&response=url`, { mobile: true, timeout: 8000 })
     const url = conv.text().trim()
     if (!/^https?:\/\//i.test(url)) throw new Error('酷我convert未返回链接')
@@ -806,7 +864,7 @@
     '/api/categories': async () => ok(PLAYLIST_CATS),
     '/api/playlists': async (p) => ok(await wyPlaylists(p.cat, p.order, p.limit, p.offset)),
     '/api/url': async (p) => {
-      const song = { id: p.id || '', name: p.name || '', artists: p.artists || p.artist || '', album: p.album || '' }
+      const song = { id: p.id || '', name: p.name || '', artists: p.artists || p.artist || '', album: p.album || '', duration: Number(p.duration) || 0 }
       if (!song.name) throw new Error('缺少歌曲名')
       const ex = String(p.exclude || '').split(',').map(s => s.trim()).filter(Boolean)
       return ok(await resolveUrl(song, p.quality || 'flac', p.platform || 'wy', p.refresh === '1', ex))

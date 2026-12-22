@@ -674,7 +674,7 @@ const app = createApp({
     function clearRetryTimer(){ if(retryTimer){ clearTimeout(retryTimer); retryTimer = null } }
     function buildUrlParams(s, opts){
       opts = opts || {}
-      const p = { id:s.id||'', name:s.name, artists:s.artists||'', album:s.album||'', platform:s.platform||'wy', quality:quality.value }
+      const p = { id:s.id||'', name:s.name, artists:s.artists||'', album:s.album||'', duration:s.duration||0, platform:s.platform||'wy', quality:quality.value }
       if(opts.refresh) p.refresh = '1'
       if(failedSources.length) p.exclude = failedSources.join(',')
       return p
