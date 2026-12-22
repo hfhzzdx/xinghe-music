@@ -60,6 +60,7 @@ img{-webkit-user-drag:none}
 .source-tabs span.on{color:var(--green-d);font-weight:600}
 .source-tabs span.on::after{content:"";position:absolute;left:14px;right:14px;bottom:-1px;height:2px;background:var(--green);border-radius:2px}
 .source-tabs .src-more{margin-left:auto;color:#b7c2bb}
+.source-tabs .src-all{cursor:default}
 .center-hint{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:52vh;gap:18px;color:var(--muted)}
 .hint-emoji{font-size:22px;color:#b8c4bd;font-weight:300}
 .hint-emoji.small{font-size:18px}

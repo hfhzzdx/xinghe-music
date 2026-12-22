@@ -79,11 +79,6 @@ const app = createApp({
     const nativeStore = (window.desktopAPI && window.desktopAPI.isElectron && typeof window.desktopAPI.storeGetAll === 'function') ? (window.desktopAPI.storeGetAll() || {}) : null
     // ---------- 导航 ----------
     const tab = ref('hall')
-    const sources = [
-      { key: 'wy', label: '小蜗音乐' }, { key: 'kw', label: '小枸音乐' },
-      { key: 'wy2', label: '小秋音乐' }, { key: 'kw2', label: '小若音乐' }, { key: 'wy3', label: '小蜜音乐' }
-    ]
-    const curSource = ref('wy')
     const searchView = ref('song')
     const keyword = ref(''); const lastKeyword = ref('')
     const searched = ref(false); const searching = ref(false)
@@ -370,7 +365,6 @@ const app = createApp({
       if(t==='rank' && !ranks.value.length) loadRanks()
       if(t==='download') refreshDownloadDir()
     }
-    function switchSource(k){curSource.value=k;if(keyword.value.trim())doSearch()}
     function pickCat(c){hallCat.value=c;showCats=false;loadPlaylists()}
 
     // ---------- 搜索（输入即自动搜索，清空即回到初始状态） ----------
@@ -387,10 +381,9 @@ const app = createApp({
       const seq = ++searchSeq
       lastKeyword.value=kw; searched.value=true; searching.value=true
       try{
-        const src = ['kw','kw2'].includes(curSource.value) ? 'kw' : 'wy'
-        // 歌曲与歌单并行搜索
+        // 聚合搜索：歌曲（网易+酷我合并去重）与列表并行搜索
         const [songRes, plRes] = await Promise.all([
-          api('/api/search',{q:kw,limit:30,source:src}).catch(e=>({code:-1,message:'连接服务失败'})),
+          api('/api/search',{q:kw,limit:30,source:'all'}).catch(e=>({code:-1,message:'连接服务失败'})),
           api('/api/search',{q:kw,type:'playlist',limit:30}).catch(()=>({code:-1}))
         ])
         if(seq!==searchSeq) return
@@ -966,7 +959,7 @@ const app = createApp({
     })
 
     return {
-      tab, go, sources, curSource, searchView, keyword, lastKeyword, searched, searching, searchResults, searchPlaylists,
+      tab, go, searchView, keyword, lastKeyword, searched, searching, searchResults, searchPlaylists,
       shareUrl, importMsg, importErr, importing, showImportModal, toast, platformLabel,
       hallSort, hallCat, hallPlaylists, showCats, hallLoading, categories, pickCat,
       ranks, curRank, rankSongs, favView, favorites, savedPlaylists,
@@ -980,7 +973,7 @@ const app = createApp({
       current, queue, playing, curTime, duration, progress, volume, muted, seekVal, showFull, resolvedQuality, buffering, bufferingText,
       modeIconName, modeLabel, detailPlaylist,
       lyrics, lyricLoading, lyricIndex, lrcBox, setLrcEl, seekLyric,
-      apiBase, proxyImg, checkServer, saveSettings, saveAllCfg, setTheme, notifyDesktop, switchSource,
+      apiBase, proxyImg, checkServer, saveSettings, saveAllCfg, setTheme, notifyDesktop,
       doSearch, onKeywordInput, importShare, importShareModal, saveDetailPlaylist, loadSaved, delSaved, loadPlaylists, openPlaylist, loadRanks, openRank,
       isFav, toggleFav, downloadSong, playSong, togglePlay, next, prev, cycleMode, onSeek, onSeekClick, applyVolume,
       fmtTime, fmtCount

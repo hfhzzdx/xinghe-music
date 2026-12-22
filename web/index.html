@@ -63,8 +63,7 @@
       <!-- ---------- 搜索页 ---------- -->
       <section v-if="tab==='search'" class="page">
         <div class="source-tabs">
-          <span v-for="s in sources" :key="s.key" :class="{on:curSource===s.key}" @click="switchSource(s.key)">{{ s.label }}</span>
-          <span class="src-more">聚合大会</span>
+          <span class="on src-all">聚合大全</span>
         </div>
         <div v-if="!searched" class="center-hint">
           <div class="hint-emoji">搜我所想～～ 😊</div>
@@ -132,7 +131,7 @@
               <span class="pl-playcount">▷ {{ fmtCount(pl.playCount) }}</span>
             </div>
             <div class="pl-title">{{ pl.name }}</div>
-            <div class="pl-meta">{{ pl.creator || '星河音乐' }} · {{ pl.trackCount }} 首</div>
+            <div class="pl-meta">{{ pl.creator || '星河音乐' }} · {{ pl.trackCount }} 首<span v-if="hallSort==='new' && pl.createTime"> · {{ fmtDate(pl.createTime) }}</span></div>
           </div>
           <div v-if="!hallPlaylists.length && !hallLoading" class="empty">暂无歌单，试试切换分类或拉取「最新」</div>
         </div>
@@ -385,7 +384,7 @@
             <div class="about-card">
               <div class="about-logo">✦</div>
               <div class="about-name">星河音乐 Xinghe Music</div>
-              <div class="about-ver">v2.4.1 · 跨平台音乐客户端</div>
+              <div class="about-ver">v2.4.2 · 跨平台音乐客户端</div>
               <p>支持网易云 / QQ / 汽水 / 喜马拉雅 歌单导入与歌单搜索、多音源播放链接解析、断线缓冲自动续播、自定义音源、本地收藏/历史/下载。参考落雪音乐客户端架构设计。</p>
               <p class="about-tip">仅供个人学习研究，请尊重音乐版权，支持正版。</p>
             </div>

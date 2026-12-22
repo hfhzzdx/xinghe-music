@@ -67,9 +67,11 @@ async function parseShare(raw) {
   const url = normalizeShareUrl(m[0])
 
   let finalUrl = url
+  let bodyText = ''
   try {
     const r = await fetchText(url, { mobile: true, timeout: 10000 })
     finalUrl = normalizeShareUrl(cleanInterceptUrl(r.url || url))
+    try { bodyText = r.text() || '' } catch (e) {}
   } catch (e) { /* 跟随失败则用原链接继续解析 */ }
   const urls = finalUrl && finalUrl !== url ? [finalUrl, url] : [url]
   const find = (re) => { for (const u of urls) { const mm = u.match(re); if (mm) return mm } return null }
@@ -90,10 +92,18 @@ async function parseShare(raw) {
     const mm = find(/\/album\/(\d+)/) || find(/[?&#]albumId=(\d+)/)
     if (mm) return { platform: 'ximalaya', id: mm[1], url: finalUrl }
   }
-  // 汽水音乐（抖音系）：分享链接常为 v.douyin.com 短链或 qishui.douyin.com
-  if (has(/qishui\.douyin\.com|v\.douyin\.com|douyin\.com/i)) {
-    const mm = find(/[?&#](?:id|music_id|playlist_id|sec_user_id)=([^&#]+)/)
-    return { platform: 'qishui', id: mm ? mm[1] : '', url: finalUrl }
+  // 汽水音乐（抖音系）：分享链接常为 qishui.douyin.com 短链，需跟随跳转拿到 playlist_id
+  if (has(/qishui\.douyin\.com|v\.douyin\.com|douyin\.com/i) || /qishui|music\.douyin\.com/.test(bodyText)) {
+    let qid = ''
+    const mm = find(/[?&#]playlist_id=(\d+)/) || find(/[?&#](?:id|music_id)=(\d+)/)
+    if (mm) qid = mm[1]
+    if (!qid && bodyText) qid = extractQishuiId(bodyText)
+    if (qid) {
+      const qurl = /[?&]playlist_id=\d+/.test(finalUrl) ? finalUrl : `https://music.douyin.com/qishui/share/playlist?playlist_id=${qid}`
+      return { platform: 'qishui', id: qid, url: qurl }
+    }
+    // 短链页面在部分环境（如 CapacitorHttp）拿不到最终跳转地址，保留原短链交给 qishuiPlaylist 再解析
+    return { platform: 'qishui', id: '', url: /qishui|douyin/.test(finalUrl) ? finalUrl : url }
   }
   // 酷狗 / 酷我
   const idm = find(/[?&#]id=(\d+)/)
@@ -281,21 +291,32 @@ const CAT_ALIAS = { '经典老歌专区': '经典', '网红专区': '网红', 'D
 async function wyPlaylists(cat, order, limit, offset) {
   cat = cat || '全部'
   if (CAT_ALIAS[cat]) cat = CAT_ALIAS[cat]
-  order = order || 'hot'
-  // 修复：网易 API 不认 'new'，必须传中文「最新」/「最热」
-  if (order === 'new') order = '最新'
-  if (order === 'hot') order = '最热'
-  const url = `https://music.163.com/api/playlist/list?cat=${encodeURIComponent(cat)}&order=${encodeURIComponent(order)}&limit=${Math.min(Number(limit) || 30, 50)}&offset=${Number(offset) || 0}`
+  const sortMode = (order === 'new' || order === '最新') ? 'new' : 'hot'
+  // 接口自带的排序并不可靠，且「全部」下最热/最新返回完全相同；
+  // 这里取回 100 条候选，严格按「最新=发布时间倒序」「最热=播放次数倒序」本地排序后再分页返回。
+  const apiOrder = sortMode === 'new' ? '最新' : '最热'
+  const url = `https://music.163.com/api/playlist/list?cat=${encodeURIComponent(cat)}&order=${encodeURIComponent(apiOrder)}&limit=100&offset=0`
   const d = await fetchJson(url, { headers: { 'Referer': 'https://music.163.com/' } })
-  const list = (d.playlists || []).map(x => ({
+  const seen = new Set()
+  let list = (d.playlists || []).map(x => ({
     id: String(x.id), name: x.name,
     cover: (x.coverImgUrl || x.cover || '').replace(/^http:/, 'https:'),
     creator: ((x.creator || {}).nickname) || '',
-    playCount: x.playCount || 0,
-    trackCount: x.trackCount || 0,
+    playCount: Number(x.playCount) || 0,
+    trackCount: Number(x.trackCount) || 0,
+    createTime: Number(x.createTime) || 0,
+    updateTime: Number(x.updateTime) || 0,
     description: x.description || ''
-  }))
-  return { platform: 'wy', cat, order, list }
+  })).filter(x => { if (seen.has(x.id)) return false; seen.add(x.id); return true })
+  if (sortMode === 'new') {
+    list.sort((a, b) => (b.createTime - a.createTime) || (b.playCount - a.playCount) || (String(b.id) > String(a.id) ? 1 : -1))
+  } else {
+    list.sort((a, b) => (b.playCount - a.playCount) || (b.createTime - a.createTime) || (String(b.id) > String(a.id) ? 1 : -1))
+  }
+  const total = list.length
+  const off = Math.max(0, Number(offset) || 0)
+  const lim = Math.min(Number(limit) || 30, 50)
+  return { platform: 'wy', cat, order: sortMode, total, list: list.slice(off, off + lim) }
 }
 
 async function kwSearch(keyword, limit) {
@@ -332,6 +353,37 @@ async function kwSearch(keyword, limit) {
   return { platform: 'kw', keyword, songs: songs.filter(s => !isJunkSong(s)).slice(0, limit) }
 }
 
+
+// 聚合搜索：网易云 + 酷我同时搜，按名次交替合并并去重（优先保留网易结果）
+async function allSearch(keyword, limit) {
+  limit = Math.min(Number(limit) || 30, 40)
+  const [wyRes, kwRes] = await Promise.allSettled([
+    wySearch(keyword, limit),
+    kwSearch(keyword, Math.min(limit, 30))
+  ])
+  const lists = []
+  const errs = []
+  if (wyRes.status === 'fulfilled' && wyRes.value && wyRes.value.songs) lists.push(wyRes.value.songs)
+  else if (wyRes.status === 'rejected') errs.push(wyRes.reason)
+  if (kwRes.status === 'fulfilled' && kwRes.value && kwRes.value.songs) lists.push(kwRes.value.songs)
+  else if (kwRes.status === 'rejected') errs.push(kwRes.reason)
+  if (!lists.length) throw (errs[0] || new Error('搜索失败'))
+  const seen = new Set()
+  const songs = []
+  const maxLen = Math.max(...lists.map(l => l.length))
+  for (let i = 0; i < maxLen && songs.length < limit; i++) {
+    for (const l of lists) {
+      const s = l[i]
+      if (!s || !s.name) continue
+      const key = normKw(s.name) + '|' + normKw(s.artists)
+      if (seen.has(key)) continue
+      seen.add(key)
+      songs.push(Object.assign({ platform: 'wy' }, s))
+      if (songs.length >= limit) break
+    }
+  }
+  return { platform: 'all', keyword, songs }
+}
 // QQ 音乐歌单：musicu.fcg（music.srfDissInfo.aiDissInfo / uniform_get_Dissinfo）
 // 兼容新版分享页：i2.y.qq.com/n3/.../playlist.html?id=xxx、y.qq.com/n/ryqq_v2/playlist/xxx
 async function qqPlaylist(id) {
@@ -454,12 +506,49 @@ function qishuiCover(c) {
   const tpl = c.template_prefix ? '~' + c.template_prefix + '-crop-center:500:500.jpg' : ''
   return (base + c.uri + tpl).replace(/^http:/, 'https:')
 }
+function extractQishuiId(text) {
+  const t = String(text || '')
+  let m = t.match(/[?&]playlist_id=(\d+)/) || t.match(/"playlist_id"\s*:\s*"?(\d+)/)
+  if (m) return m[1]
+  const k = t.match(/_ROUTER_DATA\s*=\s*/)
+  if (k) {
+    try {
+      const d = JSON.parse(extractBalancedJson(t, k.index + k[0].length))
+      const pp = d && d.loaderData && d.loaderData.playlist_page
+      const pid = pp && pp.playlistInfo && pp.playlistInfo.id
+      if (pid) return String(pid)
+    } catch (e) { /* 忽略 */ }
+  }
+  return ''
+}
 async function qishuiPlaylist(id, url) {
-  let pageUrl = `https://music.douyin.com/qishui/share/playlist?playlist_id=${encodeURIComponent(id || '')}`
-  if (url && /playlist_id=[^&]+/.test(url)) pageUrl = String(url).replace(/&amp;/g, '&')
-  if (!id && !/playlist_id=/.test(pageUrl)) throw new Error('缺少汽水歌单ID')
-  const r = await fetchText(pageUrl, { mobile: true, timeout: 15000, headers: { 'Referer': 'https://music.douyin.com/' } })
-  const html = r.text()
+  const cleanUrl = url ? String(url).replace(/&amp;/g, '&') : ''
+  let pageUrl = ''
+  if (cleanUrl && /[?&]playlist_id=\d+/.test(cleanUrl)) pageUrl = cleanUrl
+  else if (id) pageUrl = `https://music.douyin.com/qishui/share/playlist?playlist_id=${encodeURIComponent(id)}`
+  else if (cleanUrl && /^https?:\/\//i.test(cleanUrl)) pageUrl = cleanUrl
+  else throw new Error('缺少汽水歌单ID')
+  const fetchPage = async (u) => {
+    let cur = u
+    for (let i = 0; i < 4; i++) {
+      const r = await fetchText(cur, { mobile: true, timeout: 15000, headers: { 'Referer': 'https://music.douyin.com/' } })
+      if (r.status >= 300 && r.status < 400) {
+        let loc = ''
+        try { loc = r.headers && typeof r.headers.get === 'function' ? (r.headers.get('location') || '') : '' } catch (e) {}
+        if (loc) { try { cur = new URL(loc, cur).toString(); continue } catch (e) {} }
+      }
+      return r.text()
+    }
+    return ''
+  }
+  let html = await fetchPage(pageUrl)
+  // 拿到的若是短链跳转页 / 无 SSR 数据，尝试提取 playlist_id 后请求正式分享页
+  if (!/_ROUTER_DATA\s*=/.test(html)) {
+    const pid = extractQishuiId(html) || id
+    if (!pid) throw new Error('汽水歌单链接解析失败（未获取到歌单ID），请重新从汽水音乐分享歌单链接')
+    const rush = `https://music.douyin.com/qishui/share/playlist?playlist_id=${encodeURIComponent(pid)}`
+    if (rush !== pageUrl) html = await fetchPage(rush)
+  }
   const key = html.match(/_ROUTER_DATA\s*=\s*/)
   if (!key) throw new Error('汽水歌单页面无法解析（未找到歌单数据），请确认链接是公开歌单分享链接')
   const jsonText = extractBalancedJson(html, key.index + key[0].length)
@@ -696,7 +785,7 @@ const server = http.createServer(async (req, res) => {
   const q = u.searchParams
 
   try {
-    if (p === '/api/health') return ok(res, { status: 'ok', version: '2.4.1', time: Date.now(), customSources: sourceStore.size })
+    if (p === '/api/health') return ok(res, { status: 'ok', version: '2.4.2', time: Date.now(), customSources: sourceStore.size })
 
     if (p === '/api/share') return ok(res, await parseShare(q.get('url') || q.get('text')))
 
@@ -720,8 +809,10 @@ const server = http.createServer(async (req, res) => {
       if (!keyword) throw new Error('缺少搜索关键词')
       const type = q.get('type') || 'song'
       if (type === 'playlist') return ok(res, await wyPlaylistSearch(keyword, q.get('limit')))
-      const source = q.get('source') || 'wy'
-      return ok(res, source === 'kw' ? await kwSearch(keyword, q.get('limit')) : await wySearch(keyword, q.get('limit')))
+      const source = q.get('source') || 'all'
+      if (source === 'wy') return ok(res, await wySearch(keyword, q.get('limit')))
+      if (source === 'kw') return ok(res, await kwSearch(keyword, q.get('limit')))
+      return ok(res, await allSearch(keyword, q.get('limit')))
     }
 
     if (p === '/api/toplist') return ok(res, await wyToplist())
