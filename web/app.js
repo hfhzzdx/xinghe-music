@@ -75,6 +75,8 @@ const SongTable = {
 const app = createApp({
   components: { SongTable },
   setup() {
+    // 桌面端用主进程持久化的 store.json（随机端口下 localStorage 无法跨次启动保留），安卓端仍用 localStorage
+    const nativeStore = (window.desktopAPI && window.desktopAPI.isElectron && typeof window.desktopAPI.storeGetAll === 'function') ? (window.desktopAPI.storeGetAll() || {}) : null
     // ---------- 导航 ----------
     const tab = ref('hall')
     const sources = [
@@ -226,8 +228,27 @@ const app = createApp({
     // 文件选择器（模板 ref，避免查询 DOM 时机问题）
     const bgFileInput = ref(null); const sourceFileInput = ref(null)
 
-    function loadLS(k,def){try{const v=localStorage.getItem('xinghe_'+k);return v?JSON.parse(v):def}catch(e){return def}}
-    function saveLS(k,v){try{localStorage.setItem('xinghe_'+k,JSON.stringify(v))}catch(e){}}
+    function loadLS(k,def){
+      try{
+        const key='xinghe_'+k
+        if(nativeStore){
+          if(Object.prototype.hasOwnProperty.call(nativeStore,key)) return JSON.parse(nativeStore[key])
+          return def
+        }
+        const v=localStorage.getItem(key); return v?JSON.parse(v):def
+      }catch(e){return def}
+    }
+    function saveLS(k,v){
+      const key='xinghe_'+k; let raw
+      try{ raw=JSON.stringify(v) }catch(e){ return }
+      try{ localStorage.setItem(key,raw) }catch(e){}
+      try{
+        if(window.desktopAPI && window.desktopAPI.isElectron && typeof window.desktopAPI.storeSet === 'function'){
+          if(nativeStore) nativeStore[key]=raw
+          window.desktopAPI.storeSet(key, raw)
+        }
+      }catch(e){}
+    }
     function showToast(t){toast.value=t;clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.value='',2200)}
     function applyTheme(){
       const r = document.documentElement.style
@@ -295,7 +316,7 @@ const app = createApp({
         const data = await compressImage(f)
         if(!data){ showToast('图片读取失败'); return }
         bgImage.value = data
-        try{ localStorage.setItem('xinghe_bgImage', JSON.stringify(data)); showToast('背景已设置') }
+        try{ saveLS('bgImage', data); showToast('背景已设置') }
         catch(err){ showToast('背景已应用（图片较大，可能未保存）') }
         if(e.target) e.target.value = ''
       }catch(err){ showToast('选择图片失败：' + (err.message || err)) }

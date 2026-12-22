@@ -127,6 +127,31 @@ if (!gotLock) {
   app.on('second-instance', () => { if (mainWindow) { mainWindow.show(); mainWindow.focus() } })
 }
 
+// ---------- 前端本地数据持久化（隐藏的本地存储） ----------
+// Electron 每次启动使用随机端口，页面 origin 随之变化，localStorage 无法跨次启动保留，
+// 因此把前端的键值数据落到 userData/store.json，跨重启、跨升级保留（导入列表/收藏/历史/设置等）。
+function storePath() { return path.join(app.getPath('userData'), 'store.json') }
+function readStore() {
+  try {
+    const d = JSON.parse(fs.readFileSync(storePath(), 'utf8'))
+    return (d && typeof d === 'object' && !Array.isArray(d)) ? d : {}
+  } catch (e) { return {} }
+}
+function writeStore(data) {
+  try {
+    fs.mkdirSync(path.dirname(storePath()), { recursive: true })
+    fs.writeFileSync(storePath(), JSON.stringify(data))
+  } catch (e) { console.log('保存本地数据失败', e.message) }
+}
+ipcMain.on('store-get-all', (e) => { e.returnValue = readStore() })
+ipcMain.on('store-set', (e, key, value) => {
+  if (typeof key !== 'string' || !key) return
+  const d = readStore()
+  if (value === undefined || value === null) delete d[key]
+  else d[key] = String(value)
+  writeStore(d)
+})
+
 // 接收前端偏好设置（最小化到托盘等）
 ipcMain.on('set-pref', (e, pref) => {
   try {

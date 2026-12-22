@@ -8,5 +8,7 @@ contextBridge.exposeInMainWorld('desktopAPI', {
   getDownloadDir: () => ipcRenderer.invoke('get-download-dir'),
   setDownloadDir: (dir) => ipcRenderer.invoke('set-download-dir', dir),
   openDownloadDir: () => ipcRenderer.invoke('open-download-dir'),
-  saveDownload: (task) => ipcRenderer.invoke('save-download', task)
+  saveDownload: (task) => ipcRenderer.invoke('save-download', task),
+  storeGetAll: () => ipcRenderer.sendSync('store-get-all'),
+  storeSet: (key, value) => ipcRenderer.send('store-set', key, value)
 })
