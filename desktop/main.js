@@ -47,10 +47,36 @@ function startServer(port) {
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', XINGHE_HOST: '127.0.0.1', XINGHE_DATA_DIR: dataDir },
     stdio: ['ignore', 'pipe', 'pipe']
   })
+  const thisProc = serverProc
   serverProc.stdout.on('data', d => console.log('[server]', d.toString().trim()))
   serverProc.stderr.on('data', d => console.error('[server:err]', d.toString().trim()))
-  serverProc.on('exit', code => console.log('[server] 退出 code=' + code))
+  serverProc.on('exit', (code) => {
+    console.log('[server] 退出 code=' + code)
+    if (serverProc !== thisProc) return // 主动停止（退出应用/关闭窗口）
+    serverProc = null
+    if (app.isQuitting) return
+    // 非预期退出（例如第三方音源脚本异常导致）：自动在同端口重启服务并刷新页面，避免白屏卡死
+    const now = Date.now()
+    restartTimes = restartTimes.filter(t => now - t < 60000)
+    if (restartTimes.length >= 5) { console.error('[server] 一分钟内频繁退出，停止自动重启'); return }
+    restartTimes.push(now)
+    setTimeout(async () => {
+      if (app.isQuitting || serverProc) return
+      startServer(port)
+      if (await waitHealth(port)) {
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.loadURL(`http://127.0.0.1:${port}/`)
+      }
+    }, 800)
+  })
 }
+
+// 主动停止内置服务（不让上面的退出监听触发自动重启）
+function stopServer() {
+  const p = serverProc
+  serverProc = null
+  if (p) { try { p.kill() } catch (e) { /* 忽略 */ } }
+}
+let restartTimes = []
 
 async function waitHealth(port, tries) {
   tries = tries || 40
@@ -254,7 +280,7 @@ app.whenReady().then(() => {
 })
 
 app.on('window-all-closed', () => {
-  if (serverProc) { try { serverProc.kill() } catch (e) {} }
+  stopServer()
   if (process.platform !== 'darwin') app.quit()
 })
-app.on('before-quit', () => { if (serverProc) { try { serverProc.kill() } catch (e) {} } })
+app.on('before-quit', () => { stopServer() })

@@ -21,6 +21,15 @@ const UA_MOBILE = 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 C
 const DATA_DIR = process.env.XINGHE_DATA_DIR || path.join(__dirname, 'data')
 const SOURCES_FILE = path.join(DATA_DIR, 'custom_sources.json')
 
+// 第三方自定义音源脚本可能产生未捕获异常/未处理拒绝（Node 18 默认会直接退出整个进程，导致桌面端白屏）
+// 这里统一兜底：只记录日志，保证代理服务存活
+process.on('unhandledRejection', (e) => {
+  console.error('[未处理的Promise拒绝]', (e && e.message) || e)
+})
+process.on('uncaughtException', (e) => {
+  console.error('[未捕获异常]', (e && e.stack) || e)
+})
+
 // ---------------- 工具 ----------------
 function send(res, code, data, type) {
   res.writeHead(code, {
@@ -855,14 +864,18 @@ function loadSourceCode(id, code, label, builtin) {
     request(url, options, cb) {
       if (typeof options === 'function') { cb = options; options = {} }
       const o = options || {}
+      // 回调由第三方脚本提供，内部抛错不能让它变成未处理拒绝（Node 18 会直接杀掉整个服务）
+      const safeCb = (err, resp) => { try { cb(err, resp) } catch (e) { console.error('[自定义源回调异常]', (e && e.message) || e) } }
       fetchText(url, {
         method: o.method || (o.body ? 'POST' : 'GET'),
         headers: o.headers || {},
         body: typeof o.body === 'string' ? o.body : (o.body != null ? JSON.stringify(o.body) : undefined),
         timeout: o.timeout || 10000,
         mobile: !!o.mobile
-      }).then(r => cb(null, { statusCode: r.status, headers: headersToObject(r.headers), body: r.text(), url: r.url || url }))
-        .catch(e => cb(e))
+      }).then(
+        r => safeCb(null, { statusCode: r.status, headers: headersToObject(r.headers), body: r.text(), url: r.url || url }),
+        e => safeCb(e)
+      )
     },
     on(ev, fn) { (handlers[ev] = handlers[ev] || []).push(fn) },
     send(ev, payload) { if (ev === 'inited') inited = payload },
@@ -1007,7 +1020,7 @@ const server = http.createServer(async (req, res) => {
   const q = u.searchParams
 
   try {
-    if (p === '/api/health') return ok(res, { status: 'ok', version: '3.1.1', time: Date.now(), customSources: sourceStore.size })
+    if (p === '/api/health') return ok(res, { status: 'ok', version: '3.1.2', time: Date.now(), customSources: sourceStore.size })
 
     if (p === '/api/share') return ok(res, await parseShare(q.get('url') || q.get('text')))
 

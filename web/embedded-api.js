@@ -7,7 +7,7 @@
 (function (global) {
   'use strict'
 
-  const VERSION = '3.1.1'
+  const VERSION = '3.1.2'
   const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'
   const UA_MOBILE = 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36'
 
@@ -842,14 +842,18 @@
   function lxRequest(url, options, cb) {
     if (typeof options === 'function') { cb = options; options = {} }
     const o = options || {}
+    // 回调由第三方脚本提供，内部异常只记录不外抛（避免未处理拒绝或重复回调）
+    const safeCb = (err, resp) => { try { cb(err, resp) } catch (e) { try { console.warn('[星河内嵌] 自定义源回调异常', e && e.message) } catch (_) {} } }
     fetchText(url, {
       method: o.method || (o.body ? 'POST' : 'GET'),
       headers: o.headers || {},
       body: typeof o.body === 'string' ? o.body : (o.body != null ? JSON.stringify(o.body) : undefined),
       timeout: o.timeout || 10000,
       mobile: !!o.mobile
-    }).then(r => cb(null, { statusCode: r.status, headers: headersToObject(r.headers), body: r.text(), url: r.url || url }))
-      .catch(e => cb(e))
+    }).then(
+      r => safeCb(null, { statusCode: r.status, headers: headersToObject(r.headers), body: r.text(), url: r.url || url }),
+      e => safeCb(e)
+    )
   }
 
   function loadSourceCode(id, code, label, builtin) {
