@@ -328,7 +328,13 @@
             <label class="chk"><input type="checkbox" v-model="playCfg.autoplay" @change="saveAllCfg"> 进入歌单后自动播放第一首</label>
             <label class="chk"><input type="checkbox" v-model="playCfg.rememberVolume" @change="saveAllCfg"> 记住音量</label>
             <label class="chk"><input type="checkbox" v-model="playCfg.showLyric" @change="saveAllCfg"> 全屏页显示歌词区域</label>
+            <label class="chk"><input type="checkbox" v-model="playCfg.showTrans" @change="saveAllCfg"> 外语歌词显示中文译文</label>
             <label class="chk"><input type="checkbox" v-model="playCfg.autoNextOnError" @change="saveAllCfg"> 播放失败时自动跳下一首</label>
+            <template v-if="isNativeCap">
+              <div class="set-subtitle">车载蓝牙歌词</div>
+              <label class="chk"><input type="checkbox" v-model="carLyric"> 连接汽车车机时在车机屏显示当前歌词</label>
+              <div class="set-hint">开启后，通过蓝牙连接汽车车机播放时会把当前歌词实时推送到车机标题栏（部分车机需在「蓝牙音乐」界面查看；无歌词时仍显示歌名）。关闭则只显示歌名与歌手。</div>
+            </template>
             <div class="set-subtitle">默认播放模式</div>
             <div class="seg">
               <span v-for="(m,i) in ['列表循环','单曲循环','顺序播放']" :key="m" :class="{on:playMode===i}" @click="playMode=i; saveAllCfg()">{{ m }}</span>
@@ -379,7 +385,7 @@
             <div class="about-card">
               <div class="about-logo">✦</div>
               <div class="about-name">星河音乐 Xinghe Music</div>
-              <div class="about-ver">v2.3.0 · 跨平台音乐客户端</div>
+              <div class="about-ver">v2.4.0 · 跨平台音乐客户端</div>
               <p>支持网易云 / QQ / 汽水 / 喜马拉雅 歌单导入与歌单搜索、多音源播放链接解析、断线缓冲自动续播、自定义音源、本地收藏/历史/下载。参考落雪音乐客户端架构设计。</p>
               <p class="about-tip">仅供个人学习研究，请尊重音乐版权，支持正版。</p>
             </div>
@@ -439,7 +445,7 @@
         <div class="fs-lrc" ref="lrcBox">
           <div class="fs-lrc-inner" v-if="lyrics.length">
             <div class="lrc-line" v-for="(l,i) in lyrics" :key="i"
-                 :ref="el=>setLrcEl(el,i)" :class="{on:i===lyricIndex}" @click="seekLyric(l)">{{ l.text }}</div>
+                 :ref="el=>setLrcEl(el,i)" :class="{on:i===lyricIndex}" @click="seekLyric(l)"><span class="lrc-txt">{{ l.text }}</span><span class="lrc-sub" v-if="playCfg.showTrans && l.trans">{{ l.trans }}</span></div>
           </div>
           <div class="lrc-empty" v-else>{{ lyricLoading ? '歌词加载中…' : '暂无歌词' }}</div>
         </div>

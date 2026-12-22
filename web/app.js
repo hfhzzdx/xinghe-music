@@ -129,6 +129,43 @@ const app = createApp({
     }
     const androidDlName = ref(loadLS('androidDlName',''))
 
+    // 安卓原生媒体会话插件（XingheMedia）：向系统发布媒体元数据，蓝牙车机即可显示歌名/歌词
+    function nativeMediaPlugin(){
+      const C = window.Capacitor
+      if(!C) return null
+      try{
+        if(C.Plugins && C.Plugins.XingheMedia) return C.Plugins.XingheMedia
+        if(typeof C.registerPlugin === 'function') return C.registerPlugin('XingheMedia')
+      }catch(e){}
+      return null
+    }
+    let lastMediaKey = ''
+    function publishMedia(force){
+      if(!isNativeCap || !current.value) return
+      const p = nativeMediaPlugin()
+      if(!p || typeof p.update !== 'function') return
+      const s = current.value
+      let lyric = ''
+      if(carLyric.value && lyrics.value.length){
+        const idx = lyricIndex.value
+        if(idx >= 0) lyric = lyrics.value[idx].text || ''
+      }
+      const payload = {
+        title: s.name || '', artist: s.artists || '', album: s.album || '',
+        songName: s.name || '', lyric: lyric, hasCarLyric: !!carLyric.value,
+        isPlaying: !!(wantPlaying && playing.value),
+        position: Math.floor((audio.currentTime || 0) * 1000),
+        duration: Math.floor((duration.value || 0) * 1000)
+      }
+      const key = [payload.title, payload.artist, payload.lyric, payload.hasCarLyric, payload.isPlaying].join('|')
+      if(!force && key === lastMediaKey) return
+      lastMediaKey = key
+      try{
+        const ret = p.update(payload)
+        if(ret && typeof ret.catch === 'function') ret.catch(()=>{})
+      }catch(e){}
+    }
+
     // 设置
     const allSettingGroups = [
       { title: '基本', key: 'g1', items: [{key:'basic',label:'基本设置'},{key:'source',label:'自定义源'}] },
@@ -159,7 +196,9 @@ const app = createApp({
     const quality = ref(loadLS('quality', 'flac'))
     const dlQuality = ref(loadLS('dlQuality', 'flac'))
     const playMode = ref(loadLS('playMode', 0))
-    const playCfg = ref(Object.assign({ autoplay:false, rememberVolume:true, showLyric:true, autoNextOnError:true, defaultVolume:0.8 }, loadLS('playCfg', {})))
+    const playCfg = ref(Object.assign({ autoplay:false, rememberVolume:true, showLyric:true, showTrans:true, autoNextOnError:true, defaultVolume:0.8 }, loadLS('playCfg', {})))
+    // 车载蓝牙歌词：开启后通过 MediaSession 把当前歌词写入标题位，供蓝牙车机显示
+    const carLyric = ref(loadLS('carLyric', false))
     const qualityCfg = ref(Object.assign({ allowFallback:true, preferLossless:true }, loadLS('qualityCfg', {})))
     const qualityLabel = computed(() => ({flac:'无损 FLAC', '320k':'高品 320K', '128k':'标准 128K'}[quality.value] || quality.value))
 
@@ -207,6 +246,7 @@ const app = createApp({
       saveLS('showAnim',showAnim.value); saveLS('minToTray',minToTray.value)
       saveLS('quality',quality.value); saveLS('dlQuality',dlQuality.value)
       saveLS('playCfg',playCfg.value); saveLS('qualityCfg',qualityCfg.value); saveLS('playMode',playMode.value)
+      saveLS('carLyric',carLyric.value)
     }
     function notifyDesktop(){
       try{ if(window.desktopAPI && window.desktopAPI.isElectron) window.desktopAPI.setPref({minToTray:minToTray.value}) }catch(e){}
@@ -608,58 +648,78 @@ const app = createApp({
       }}catch(e){}
     }
 
-    // ---------- 播放（含断线 / 缓冲卡死自动恢复） ----------
-    const MAX_RETRY = 5
+    // ---------- 播放（断线/缓冲自动换源续播，换源 3 次仍失败则自动下一首） ----------
+    const MAX_SWITCH = 3
+    const STALL_MS = 8000
     const buffering = ref(false); const bufferingText = ref('')
-    let playGen = 0, wantPlaying = false, retryCount = 0, retryTimer = null
+    let playGen = 0, wantPlaying = false, retryTimer = null
+    let switchCount = 0, failedSources = [], currentSourceName = ''
     let lastPos = 0, lastProgressAt = 0
 
     function setBuffering(on, text){ buffering.value = !!on; bufferingText.value = text || '' }
     function clearRetryTimer(){ if(retryTimer){ clearTimeout(retryTimer); retryTimer = null } }
-    function buildUrlParams(s, refresh){
+    function buildUrlParams(s, opts){
+      opts = opts || {}
       const p = { id:s.id||'', name:s.name, artists:s.artists||'', album:s.album||'', platform:s.platform||'wy', quality:quality.value }
-      if(refresh) p.refresh = '1'
+      if(opts.refresh) p.refresh = '1'
+      if(failedSources.length) p.exclude = failedSources.join(',')
       return p
     }
-    function scheduleRecovery(s, err, atPos){
-      if(!wantPlaying || !s || retryTimer) return
-      if(retryCount >= MAX_RETRY){
-        wantPlaying = false; playing.value = false
-        clearRetryTimer(); setBuffering(false)
-        resolvedQuality.value = '播放失败'
-        showToast('播放失败：' + ((err && err.message) || '网络异常'))
-        if(playCfg.value.autoNextOnError && queue.value.length > 1) next()
+    function giveUpPlayback(s, err){
+      clearRetryTimer(); setBuffering(false)
+      wantPlaying = false; playing.value = false
+      resolvedQuality.value = '播放失败'
+      showToast((err && err.message) ? ('播放失败：' + err.message) : '播放失败')
+      // 换源多次仍失败 → 自动切下一首（队列只有一首时不循环重播）
+      if(playCfg.value.autoNextOnError && queue.value.length > 1){
+        const i = queue.value.findIndex(x => x.name === s.name && x.id === s.id)
+        const isLast = i === queue.value.length - 1
+        if(!(isLast && modeIdx.value === 2)) next()
+      }
+    }
+    function switchSourceForPlay(s, err, resumeAt){
+      if(!wantPlaying || !s || current.value !== s) return
+      if(retryTimer) return
+      // 记录当前失败/卡顿的音源，下次解析时排除并换源
+      if(currentSourceName && failedSources.indexOf(currentSourceName) < 0) failedSources.push(currentSourceName)
+      currentSourceName = ''
+      const msg = (err && err.message) || ''
+      if(/没有可用的音源|所有音源均失败/.test(msg) || switchCount >= MAX_SWITCH){
+        giveUpPlayback(s, new Error(switchCount >= MAX_SWITCH ? '已切换多个音源仍无法播放' : '没有更多可用音源'))
         return
       }
-      retryCount++
-      const delay = Math.min(8000, 1000 * retryCount)
-      const pos = atPos != null ? atPos : (lastPos || 0)
-      const tip = retryCount === 1 ? '网络中断，' : '正在重连（' + retryCount + '/' + MAX_RETRY + '），'
-      setBuffering(true, tip + Math.round(delay/1000) + '秒后自动重试')
+      switchCount++
+      const pos = resumeAt != null ? resumeAt : (lastPos || 0)
+      setBuffering(true, '当前音源异常，正在切换音源（' + switchCount + '/' + MAX_SWITCH + '）…')
       retryTimer = setTimeout(() => {
         retryTimer = null
         if(!wantPlaying || current.value !== s) return
-        startPlay(s, { resumeAt: pos, refresh: retryCount >= 2, silent: true, retry: true })
-      }, delay)
+        startPlay(s, { resumeAt: pos, silent: true, switching: true })
+      }, 600)
     }
     async function startPlay(s, opts){
       opts = opts || {}
       const gen = ++playGen
-      if(!opts.retry){ retryCount = 0; clearRetryTimer() }
+      clearRetryTimer()
       wantPlaying = true
-      lastPos = opts.resumeAt || 0
       lastProgressAt = Date.now()
+      const resumeAt = opts.resumeAt != null ? opts.resumeAt : 0
       if(!opts.silent){ resolvedQuality.value = '正在解析音源…'; setBuffering(false) }
+      if(opts.switching) setBuffering(true, '正在切换音源（' + switchCount + '/' + MAX_SWITCH + '）…')
       try{
-        const d = await api('/api/url', buildUrlParams(s, !!opts.refresh))
+        const d = await api('/api/url', buildUrlParams(s, opts))
         if(gen !== playGen) return
-        if(d.code !== 0 || !d.data || !d.data.url) throw new Error((d && d.message) || '无法解析播放链接')
+        if(d.code !== 0 || !d.data || !d.data.url){
+          switchSourceForPlay(s, new Error((d && d.message) || '无法解析播放链接'), resumeAt)
+          return
+        }
+        currentSourceName = d.data.source || ''
         resolvedQuality.value = (d.data.quality||'').toUpperCase() + ' · ' + (d.data.source||'')
         serverOk.value = true
         audio.src = d.data.url
         audio.volume = muted.value ? 0 : volume.value
-        const seekTo = opts.resumeAt || 0
-        if(seekTo > 0){
+        if(resumeAt > 0.4){
+          const seekTo = resumeAt
           const onMeta = () => {
             if(gen !== playGen) return
             try{ if(!isFinite(audio.duration) || seekTo < audio.duration - 0.5) audio.currentTime = seekTo }catch(e){}
@@ -669,8 +729,7 @@ const app = createApp({
         await audio.play()
         if(gen !== playGen) return
         playing.value = true
-        retryCount = 0
-        lastPos = audio.currentTime || 0
+        lastPos = audio.currentTime || resumeAt
         lastProgressAt = Date.now()
         setBuffering(false)
       }catch(err){
@@ -680,14 +739,15 @@ const app = createApp({
           resolvedQuality.value = '点击播放'
           return
         }
-        scheduleRecovery(s, err, opts.resumeAt)
+        switchSourceForPlay(s, err, resumeAt)
       }
     }
     async function playSong(s,list){
       current.value=s;queue.value=list||[s]
+      switchCount = 0; failedSources = []; currentSourceName = ''; lastPos = 0
       addHistorySong(s)
       loadLyric(s)
-      await startPlay(s, {})
+      await startPlay(s, { resumeAt: 0 })
     }
     function togglePlay(){
       if(!current.value)return
@@ -695,13 +755,15 @@ const app = createApp({
         wantPlaying=false; playing.value=false
         clearRetryTimer(); setBuffering(false)
         try{ audio.pause() }catch(e){}
+        publishMedia(true)
       }else{
         wantPlaying=true; playing.value=true
         if(audio.src && !audio.error){
           audio.play().catch(()=>{ startPlay(current.value, { resumeAt: lastPos || audio.currentTime || 0, silent:true }) })
         }else{
-          startPlay(current.value, { resumeAt: lastPos || 0, refresh:true })
+          startPlay(current.value, { resumeAt: lastPos || 0 })
         }
+        publishMedia(true)
       }
     }
     function next(){
@@ -726,7 +788,7 @@ const app = createApp({
 
     audio.addEventListener('timeupdate',()=>{
       curTime.value=audio.currentTime;seekVal.value=Math.floor(audio.currentTime)
-      // 播放中且进度确实推进 → 认为网络正常
+      // 播放中且进度确实推进 → 认为当前音源正常
       if(wantPlaying && !audio.paused && !audio.seeking){
         if(Math.abs(audio.currentTime-lastPos) > 0.05 || Date.now()-lastProgressAt > 2000){
           lastPos=audio.currentTime;lastProgressAt=Date.now()
@@ -735,7 +797,7 @@ const app = createApp({
       }
     })
     audio.addEventListener('loadedmetadata',()=>{duration.value=audio.duration||0})
-    audio.addEventListener('playing',()=>{ if(!retryTimer){ setBuffering(false); if(wantPlaying) playing.value=true } })
+    audio.addEventListener('playing',()=>{ if(!retryTimer){ setBuffering(false); if(wantPlaying){ playing.value=true; publishMedia(true) } } })
     audio.addEventListener('canplay',()=>{ if(!retryTimer) setBuffering(false) })
     audio.addEventListener('waiting',()=>{ if(wantPlaying && !retryTimer) setBuffering(true,'缓冲中…') })
     audio.addEventListener('ended',()=>{if(modeIdx.value===1){audio.currentTime=0;audio.play()}else next()})
@@ -743,28 +805,21 @@ const app = createApp({
       if(!current.value || !wantPlaying) return
       const code = audio.error && audio.error.code
       if(code === 1) return // 切歌/暂停导致的 abort，忽略
-      scheduleRecovery(current.value, new Error(code === 4 ? '音频地址失效' : '音频加载失败'), lastPos)
+      switchSourceForPlay(current.value, new Error(code === 4 ? '音频地址失效' : '音频加载失败'), lastPos)
     })
 
-    // 看门狗：播放中进度超过 9 秒不推进（缓冲卡死/断网）自动重连续播
+    // 看门狗：播放中进度超过 8 秒不推进（缓冲卡死/断网）→ 换源并从原进度续播
     setInterval(()=>{
       if(!wantPlaying || !current.value || retryTimer) return
       if(audio.paused || audio.ended) return
       const idle = Date.now() - lastProgressAt
       if(idle > 60000){ lastProgressAt = Date.now(); return } // 系统休眠唤醒，不误判
-      if(idle > 9000){
-        scheduleRecovery(current.value, new Error('缓冲超时'), lastPos)
+      if(idle > STALL_MS){
+        switchSourceForPlay(current.value, new Error('缓冲超时'), lastPos)
       } else if(idle > 2500 && !buffering.value){
         setBuffering(true, '缓冲中…')
       }
     }, 1500)
-    // 网络恢复时立即触发一次重连，不必等定时器
-    window.addEventListener('online', ()=>{
-      if(wantPlaying && current.value && retryTimer){
-        clearRetryTimer()
-        startPlay(current.value, { resumeAt: lastPos || 0, refresh: retryCount >= 1, silent: true, retry: true })
-      }
-    })
 
     // ---------- 歌词 ----------
     const lyrics = ref([]); const lyricLoading = ref(false); const lrcBox = ref(null)
@@ -806,10 +861,27 @@ const app = createApp({
         const d=await api('/api/lyric',{id:s.id||'',name:s.name,artists:s.artists||'',platform:s.platform||'wy'})
         if(rid!==lyricReq) return
         if(d.code===0&&d.data){
-          let arr=parseLrc(d.data.lyric||'')
-          if(!arr.length&&d.data.tlyric) arr=parseLrc(d.data.tlyric)
+          const main=parseLrc(d.data.lyric||'')
+          const trans=parseLrc(d.data.tlyric||'')
+          let arr=[]
+          if(main.length){
+            arr = main.map(l=>({t:l.t,text:l.text,trans:''}))
+            if(trans.length){
+              for(const l of arr){
+                let best='', bd=0.45
+                for(const tr of trans){
+                  const dd=Math.abs(tr.t-l.t)
+                  if(dd<bd){bd=dd;best=tr.text}
+                }
+                if(best && best!==l.text) l.trans=best
+              }
+            }
+          }else if(trans.length){
+            arr = trans.map(l=>({t:l.t,text:l.text,trans:''}))
+          }
           lyrics.value=arr
         }
+        publishMedia(true)
       }catch(e){ /* 无歌词 */ }
       finally{ if(rid===lyricReq) lyricLoading.value=false }
     }
@@ -824,7 +896,16 @@ const app = createApp({
       const top=el.offsetTop-box.clientHeight/2+el.offsetHeight/2
       box.scrollTo({top:Math.max(0,top), behavior: smooth===false?'auto':'smooth'})
     }
-    watch(lyricIndex, i=>{ if(!showFull.value||i<0) return; nextTick(()=>scrollToLyric(i)) })
+    watch(lyricIndex, i=>{
+      if(carLyric.value) publishMedia(false)
+      if(!showFull.value||i<0) return
+      nextTick(()=>scrollToLyric(i))
+    })
+    watch(carLyric, v=>{
+      saveLS('carLyric', v)
+      lastMediaKey = ''
+      publishMedia(true)
+    })
     watch(showFull, v=>{
       if(!v) return
       setTimeout(()=>{
@@ -846,6 +927,21 @@ const app = createApp({
       refreshDownloadDir();syncSources()
       if(tab.value==='hall') loadPlaylists()
       setInterval(checkServer,30000)
+      // 蓝牙/车机媒体按键（上一曲/下一曲/播放/暂停）回调
+      if(isNativeCap){
+        const mp = nativeMediaPlugin()
+        if(mp && typeof mp.addListener === 'function'){
+          try{
+            mp.addListener('mediaAction', (ev)=>{
+              const a = ev && ev.action
+              if(a === 'play'){ if(!wantPlaying) togglePlay() }
+              else if(a === 'pause'){ if(wantPlaying) togglePlay() }
+              else if(a === 'next') next()
+              else if(a === 'prev') prev()
+            })
+          }catch(e){}
+        }
+      }
     })
 
     return {
@@ -856,10 +952,10 @@ const app = createApp({
       hisView, historySongs, historyPlaylists, clearHistory, removeHistoryPl, fmtDate,
       downloads, dlFilter, filteredDownloads, downloadDir, androidDlName, refreshDownloadDir, chooseDownloadDir, resetDownloadDir, openDownloadDir, retryDownload, downloadAll,
       settingGroups, curSetting, builtinSources, themes, theme, curThemeLabel, showAnim, minToTray, quality, dlQuality,
-      playMode, playCfg, qualityCfg, qualityLabel, customSources, sourceUrl, sourceMsg, sourceErr, srcImporting,
+      playMode, playCfg, qualityCfg, qualityLabel, customSources, sourceUrl, sourceMsg, sourceErr, srcImporting, carLyric,
       importSourceUrl, onSourceFile, toggleSource, removeSource,
       bgImage, bgUrl, bgStyle, pickBgFile, onBgFile, applyBgUrl, clearBg, bgFileInput, sourceFileInput, pickSourceFile,
-      serverUrl, serverOk, isElectron, isEmbedded, isTouch, androidDlName,
+      serverUrl, serverOk, isElectron, isEmbedded, isNativeCap, isTouch, androidDlName,
       current, queue, playing, curTime, duration, progress, volume, muted, seekVal, showFull, resolvedQuality, buffering, bufferingText,
       modeIconName, modeLabel, detailPlaylist,
       lyrics, lyricLoading, lyricIndex, lrcBox, setLrcEl, seekLyric,

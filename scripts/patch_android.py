@@ -91,48 +91,46 @@ if 'WRITE_EXTERNAL_STORAGE' not in x:
 if changed:
     open(m, 'w', encoding='utf-8').write(x)
 
-# ---------------------------------------------------------------- 3. 原生下载插件
-plugin_src = os.path.join(ROOT, '..', 'android-plugins', 'XingheDownloadPlugin.java')
-if not os.path.exists(plugin_src):
-    plugin_src = os.path.join(os.getcwd(), 'android-plugins', 'XingheDownloadPlugin.java')
+# ---------------------------------------------------------------- 3. 原生插件（下载 + 媒体会话/车载歌词）
+plugins_dir = os.path.join(ROOT, '..', 'android-plugins')
+if not os.path.isdir(plugins_dir):
+    plugins_dir = os.path.join(os.getcwd(), 'android-plugins')
 
 main_activities = glob.glob(os.path.join(APP, 'src', 'main', 'java', '**', 'MainActivity.java'), recursive=True)
 if not main_activities:
     print('警告: 未找到 MainActivity.java，跳过插件注入')
 else:
     java_dir = os.path.dirname(main_activities[0])
-    if os.path.exists(plugin_src):
-        shutil.copyfile(plugin_src, os.path.join(java_dir, 'XingheDownloadPlugin.java'))
-        print('已复制原生下载插件 ->', java_dir)
-    else:
-        print('警告: 未找到 android-plugins/XingheDownloadPlugin.java')
+    for cls in ('XingheDownloadPlugin', 'XingheMediaPlugin'):
+        p_src = os.path.join(plugins_dir, cls + '.java')
+        if os.path.exists(p_src):
+            shutil.copyfile(p_src, os.path.join(java_dir, cls + '.java'))
+            print('已复制原生插件', cls, '->', java_dir)
+        else:
+            print('警告: 未找到 android-plugins/%s.java' % cls)
 
     ma = main_activities[0]
     src = open(ma, encoding='utf-8').read()
-    if 'XingheDownloadPlugin' not in src:
+    missing = [c for c in ('XingheDownloadPlugin', 'XingheMediaPlugin') if c not in src]
+    if missing:
+        reg = ''.join('        registerPlugin(%s.class);\n' % c for c in missing)
         if 'super.onCreate(savedInstanceState);' in src:
-            src = src.replace(
-                'super.onCreate(savedInstanceState);',
-                'registerPlugin(XingheDownloadPlugin.class);\n        super.onCreate(savedInstanceState);', 1)
-            if 'import android.os.Bundle;' not in src:
-                src = src.replace('import com.getcapacitor.BridgeActivity;',
-                                  'import android.os.Bundle;\nimport com.getcapacitor.BridgeActivity;')
+            src = src.replace('super.onCreate(savedInstanceState);', reg + '        super.onCreate(savedInstanceState);', 1)
         else:
             src = re.sub(
                 r'public\s+class\s+MainActivity\s+extends\s+BridgeActivity\s*\{',
                 'public class MainActivity extends BridgeActivity {\n'
                 '    @Override\n'
-                '    public void onCreate(Bundle savedInstanceState) {\n'
-                '        registerPlugin(XingheDownloadPlugin.class);\n'
+                '    public void onCreate(Bundle savedInstanceState) {\n' + reg +
                 '        super.onCreate(savedInstanceState);\n'
                 '    }',
                 src, count=1)
-            if 'import android.os.Bundle;' not in src:
-                src = src.replace('import com.getcapacitor.BridgeActivity;',
-                                  'import android.os.Bundle;\nimport com.getcapacitor.BridgeActivity;')
+        if 'import android.os.Bundle;' not in src:
+            src = src.replace('import com.getcapacitor.BridgeActivity;',
+                              'import android.os.Bundle;\nimport com.getcapacitor.BridgeActivity;')
         open(ma, 'w', encoding='utf-8').write(src)
-        print('已在 MainActivity 注册 XingheDownloadPlugin')
+        print('已在 MainActivity 注册插件:', ', '.join(missing))
     else:
-        print('原生下载插件已注册，跳过')
+        print('原生插件均已注册，跳过')
 
 print('patch_android 完成')

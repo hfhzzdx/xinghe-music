@@ -1,6 +1,6 @@
 # 星河音乐 · Xinghe Music
 
-参考落雪音乐（LX Music）架构与界面设计的跨平台音乐客户端。**v2.3**。Windows amd64 安装包与 Android arm64 已签名 APK 均已发布，**双端安装后直接使用，无需启动任何代理服务、无需填写任何代理地址**。
+参考落雪音乐（LX Music）架构与界面设计的跨平台音乐客户端。**v2.4**。Windows amd64 安装包与 Android arm64 已签名 APK 均已发布，**双端安装后直接使用，无需启动任何代理服务、无需填写任何代理地址**。
 
 ## 界面（落雪风格）
 
@@ -20,10 +20,10 @@
 ## 功能
 
 - 🔍 **搜索**：网易云 + 酷我双音源，多音源标签切换；支持「歌曲 / 歌单」双视图（歌单搜索 type=1000，点击直接打开歌单）；自动过滤 KTV / 翻唱 / 伴奏 / 钢琴版 / DJ 版等翻录结果
-- 📋 **歌单导入**：支持**网易云 / QQ音乐 / 汽水音乐 / 喜马拉雅**分享链接（含 `163cn.tv` 短链、QQ 新版 `i2.y.qq.com/n3/.../playlist.html?id=` 与 `y.qq.com/n/ryqq_v2/playlist/{id}` 链接；QQ 走 musicu.fcg `uniform_get_Dissinfo`，支持 1000+ 首歌单分页补全）自动识别；网易完整曲目补全（实测「我喜欢的音乐」511 首、「日推」70 首），喜马拉雅专辑曲目的实测可解析
+- 📋 **歌单导入**：支持**网易云 / QQ音乐 / 汽水音乐 / 喜马拉雅**分享链接（汽水音乐已支持解析）（含 `163cn.tv` 短链、QQ 新版 `i2.y.qq.com/n3/.../playlist.html?id=` 与 `y.qq.com/n/ryqq_v2/playlist/{id}` 链接；QQ 走 musicu.fcg `uniform_get_Dissinfo`，支持 1000+ 首歌单分页补全）自动识别；网易完整曲目补全（实测「我喜欢的音乐」511 首、「日推」70 首），喜马拉雅专辑曲目的实测可解析
 - 📀 **音乐馆 / 排行榜**：歌单广场分类浏览、66 个官方榜单
-- ▶️ **播放**：flac/320k/128k 音质降级、多源兜底、真实直链解析、播放模式记忆；**断线/缓冲自动恢复**——播放中网络中断、直链失效或缓冲卡住超过 9 秒时自动重连并从原进度续播（最多 5 次，逐次强制刷新直链，恢复联网立即重试），仍失败才按设置跳下一首
-- 🎤 **歌词**：网易歌词（按歌曲 ID 直取，无 ID 时自动按歌名/歌手匹配），LRC 解析、时间同步、滚动高亮、点击歌词行跳转
+- ▶️ **播放**：flac/320k/128k 音质降级、多源兜底、真实直链解析、播放模式记忆；**断线/缓冲自动换源续播**——播放中网络中断、直链失效或缓冲卡住超过 8 秒时标记当前音源失败并**切换其他音源**，从原进度续播（不会从头重播）；换源 3 次仍失败或音源耗尽则自动切下一首
+- 🎤 **歌词**：网易歌词（按歌曲 ID 直取，无 ID 时自动按歌名/歌手匹配），LRC 解析、时间同步、滚动高亮、点击歌词行跳转；**外语歌词可显示中文译文**（设置 → 播放设置 → 「外语歌词显示中文译文」，开启后原文 + 译文双行显示，关闭仅显示原文）
 - ♥ **收藏 / 歌单保存**：本地 localStorage 持久化
 - ◷ **历史**：最近播放/最近歌单自动记录
 - ⇩ **下载**：桌面端**直接保存到指定目录**（主进程 fetch 音频写文件，不弹浏览器另存对话框），支持过期直链自动刷新重试、批量下载、失败重试
@@ -72,7 +72,7 @@ Windows 桌面端：
 - 安卓端仓库 Releases：<https://github.com/hfhzzdx/xinghe-music-android/releases>
 - （本仓库 Releases 只发布 **Windows 桌面端** 产物，不含安卓包）
 
-下载 `XingheMusic-2.3.0-android-arm64.apk`（arm64，高通8/现代安卓手机通用）或 `XingheMusic-2.3.0-android-universal.apk` 通用包，传到手机安装即可（如提示请允许「安装未知来源应用」）。
+下载 `XingheMusic-2.4.0-android-arm64.apk`（arm64，高通8/现代安卓手机通用）或 `XingheMusic-2.4.0-android-universal.apk` 通用包，传到手机安装即可（如提示请允许「安装未知来源应用」）。
 
 **功能（与桌面端一致，开箱即用）**：
 
@@ -89,6 +89,7 @@ Windows 桌面端：
 - APK 使用自签名 Release 密钥（keystore 保存在本机 `.signing/` 与 GitHub Secrets），每次构建签名一致，可直接覆盖升级；
 - 应用已开启明文流量与混合内容允许（`usesCleartextTraffic` + `allowMixedContent`），http 音频直链可直接播放；
 - 安卓端不显示「网络设置」（内嵌解析引擎，无代理概念）。
+- **车载蓝牙歌词（安卓端）**：设置 → 播放设置 → 开启「连接汽车车机时在车机屏显示当前歌词」。原生 `XingheMediaPlugin` 通过 `MediaSession` 发布元数据，开启时把当前歌词写入 AVRCP TITLE 位（车机标题栏即显示歌词），关闭时显示歌名/歌手；同时支持车机/蓝牙按键控制播放、暂停、上一曲、下一曲。
 
 ## 快速开始（本机开发预览）
 
@@ -109,6 +110,7 @@ node server/index.js 8765
 - `https://163cn.tv/bmMW5N2c`（短链自动跳转）
 - `https://y.qq.com/n/ryqq_v2/playlist/7709482046`（QQ 音乐新版链接）
 - `https://i2.y.qq.com/n3/other/pages/details/playlist.html?platform=11&id=778429904`（QQ 音乐 App 分享链接）
+- `https://qishui.douyin.com/s/i46REpYK/`（汽水音乐分享链接，解析分享页 SSR 数据，支持曲目 + 视频条目）
 - 完整分享文本「分享xxx: https://... (来自@网易云音乐)」
 
 ## 打包 Windows exe (amd64)
@@ -140,6 +142,7 @@ npm run build:win       # 产物在 dist/，含安装包
 │   └── vendor/vue.global.prod.js
 ├── desktop/main.js           # Electron 主进程（内嵌代理）
 ├── android-plugins/XingheDownloadPlugin.java  # 安卓原生下载插件（SAF 选目录 + 保存到本地）
+├── android-plugins/XingheMediaPlugin.java     # 安卓原生媒体会话插件（蓝牙车机歌名/歌词 + 媒体按键）
 ├── scripts/patch_android.py  # 安卓构建补丁（arm64 splits + 明文网络 + 下载插件 + 签名配置）
 ├── capacitor.config.json     # 安卓配置（Capacitor 6 + CapacitorHttp）
 ├── .github/workflows/        # 云端构建（Windows / Android）
@@ -161,7 +164,7 @@ npm run build:win       # 产物在 dist/，含安装包
 | `GET /api/toplist` | 官方排行榜列表 |
 | `GET /api/categories` | 歌单分类标签 |
 | `GET /api/playlists?cat=&order=&limit=&offset=` | 歌单广场 |
-| `GET /api/url?id=&name=&artists=&platform=&quality=` | 播放直链 |
+| `GET /api/url?id=&name=&artists=&platform=&quality=&exclude=` | 播放直链（`exclude` 为已失败音源名，逗号分隔，用于换源） |
 | `GET /api/lyric?id=&name=&artists=&platform=` | 歌词（LRC） |
 | `GET /api/source/*` | 自定义音源管理（落雪协议） |
 | `GET /api/download?...` | 下载音频流（仅桌面/浏览器） |

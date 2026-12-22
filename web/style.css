@@ -251,6 +251,9 @@ img{-webkit-user-drag:none}
 .lrc-line{font-size:16px;line-height:1.7;color:#9aa39e;text-align:center;padding:9px 12px;cursor:pointer;transition:color .25s,font-size .25s;border-radius:8px;word-break:break-word}
 .lrc-line:hover{color:var(--green-d)}
 .lrc-line.on{color:var(--text);font-size:20px;font-weight:700}
+.lrc-txt{display:inline}
+.lrc-sub{display:block;font-size:.76em;line-height:1.45;font-weight:400;opacity:.72;margin-top:2px}
+.lrc-line.on .lrc-sub{opacity:.82}
 .theme-dark .lrc-line.on{color:#fff}
 .lrc-empty{height:100%;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:14px}
 .fs-bottom{position:relative;z-index:1;flex:0 0 auto;padding:0 8% 28px;display:flex;flex-direction:column;align-items:center;gap:16px}

@@ -431,9 +431,76 @@ async function ximalayaPlaylist(id) {
   }
 }
 
-// 汽水音乐：抖音系封闭生态，无公开歌单 API，给出明确引导
+// 汽水音乐歌单：分享页 SSR 数据（music.douyin.com/qishui/share/playlist?playlist_id=...）
+function extractBalancedJson(text, start) {
+  let depth = 0, inStr = false, esc = false
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i]
+    if (inStr) {
+      if (esc) esc = false
+      else if (ch === '\\') esc = true
+      else if (ch === '"') inStr = false
+    } else if (ch === '"') inStr = true
+    else if (ch === '{') depth++
+    else if (ch === '}') { depth--; if (depth === 0) return text.slice(start, i + 1) }
+  }
+  return ''
+}
+function qishuiCover(c) {
+  if (!c) return ''
+  if (typeof c === 'string') return c.replace(/^http:/, 'https:')
+  const base = (c.urls && c.urls[0]) || ''
+  if (!c.uri || !base) return ''
+  const tpl = c.template_prefix ? '~' + c.template_prefix + '-crop-center:500:500.jpg' : ''
+  return (base + c.uri + tpl).replace(/^http:/, 'https:')
+}
 async function qishuiPlaylist(id, url) {
-  throw new Error('汽水音乐歌单暂无公开解析接口。建议：在汽水/抖音中打开歌单→分享→用网易云或QQ音乐打开同名单曲；或直接粘贴网易云歌单链接。')
+  let pageUrl = `https://music.douyin.com/qishui/share/playlist?playlist_id=${encodeURIComponent(id || '')}`
+  if (url && /playlist_id=[^&]+/.test(url)) pageUrl = String(url).replace(/&amp;/g, '&')
+  if (!id && !/playlist_id=/.test(pageUrl)) throw new Error('缺少汽水歌单ID')
+  const r = await fetchText(pageUrl, { mobile: true, timeout: 15000, headers: { 'Referer': 'https://music.douyin.com/' } })
+  const html = r.text()
+  const key = html.match(/_ROUTER_DATA\s*=\s*/)
+  if (!key) throw new Error('汽水歌单页面无法解析（未找到歌单数据），请确认链接是公开歌单分享链接')
+  const jsonText = extractBalancedJson(html, key.index + key[0].length)
+  let d
+  try { d = JSON.parse(jsonText) } catch (e) { throw new Error('汽水歌单数据解析失败') }
+  const pp = d && d.loaderData && d.loaderData.playlist_page
+  if (!pp) throw new Error('汽水歌单页面未返回歌单数据，可能歌单已删除或未公开')
+  const info = pp.playlistInfo || {}
+  const owner = info.owner || {}
+  const plCover = qishuiCover(info.url_cover)
+  const songs = []
+  for (const m of (pp.medias || [])) {
+    const en = (m && m.entity) || {}
+    let s = null
+    if (m.type === 'track' && en.track) {
+      const t = en.track
+      s = {
+        id: String(t.id || ''), name: String(t.name || '').trim(),
+        artists: (t.artists || []).map(a => a.name).filter(Boolean).join('/'),
+        album: (t.album && t.album.name) || '',
+        duration: Math.round((t.duration || 0) / 1000),
+        pic: qishuiCover(t.album && t.album.url_cover) || plCover
+      }
+    } else if (m.type === 'video' && en.video) {
+      const v = en.video
+      s = {
+        id: String(v.video_id || v.id || m.id || ''), name: String(v.title || '').trim(),
+        artists: (v.artists || []).map(a => a.name).filter(Boolean).join('/'),
+        album: '',
+        duration: Math.round((v.duration || 0) / 1000),
+        pic: qishuiCover(v.cover_url) || qishuiCover(v.share_cover_url) || (typeof v.image_url === 'string' ? v.image_url : '') || plCover
+      }
+    }
+    if (s && s.name) { s.platform = 'qishui'; songs.push(s) }
+  }
+  if (!songs.length) throw new Error('汽水歌单为空或页面结构已变化')
+  return {
+    platform: 'qishui', id: String(info.id || id || ''), name: info.title || '汽水歌单',
+    creator: owner.nickname || '', cover: plCover || songs[0].pic || '',
+    description: '', total: info.count_tracks || songs.length, songs
+  }
 }
 
 // ---------------- 播放链接解析（内置源，迁移自落雪音源） ----------------
@@ -563,10 +630,11 @@ function persistSources() {
   } catch (e) { console.error('保存自定义源失败', e.message) }
 }
 
-async function callCustomSources(song, quality, platform) {
+async function callCustomSources(song, quality, platform, exclude) {
   const results = []
   for (const s of sourceStore.values()) {
     if (s.enabled === false || !s.handler) continue
+    if (exclude && exclude.has('自定义源·' + s.name)) continue
     const info = { musicInfo: { id: song.id, name: song.name, artists: song.artists, album: song.album, duration: song.duration }, type: quality }
     results.push(
       Promise.race([
@@ -585,9 +653,14 @@ async function callCustomSources(song, quality, platform) {
 
 // 统一解析：内置源音质降级链 + 自定义源兜底
 // forceRefresh=true 时跳过缓存（用于下载遇到过期直链时重试）
-async function resolveUrl(song, quality, platform, forceRefresh) {
+// excludeList: 已失败/卡顿的音源名称列表，用于「换源重试」（跳过这些源，尝试下一个）
+async function resolveUrl(song, quality, platform, forceRefresh, excludeList) {
+  const exclude = new Set((excludeList || []).map(x => String(x || '').trim()).filter(Boolean))
   const ck = [song.id, song.name, song.artists, quality].join('|')
-  if (!forceRefresh) { const hit = cacheGet(ck); if (hit) return hit }
+  if (!forceRefresh) {
+    const hit = cacheGet(ck)
+    if (hit && hit.url && !exclude.has(hit.source)) return hit
+  }
   const q = String(quality || 'flac').toLowerCase()
   const qLevels = q === '128k' ? ['128k'] : ['flac', '320k', '128k']
 
@@ -596,20 +669,23 @@ async function resolveUrl(song, quality, platform, forceRefresh) {
     if (level === 'flac' || level === '320k') chain.push(() => suyinKuwo(song, level))
     else {
       if (platform === 'wy') chain.push(() => suyin163(song))
-      if (platform === 'kw') chain.push(() => kuwoOfficial(song))
+      chain.push(() => kuwoOfficial(song))
       chain.push(() => suyinKuwo(song, '128k'))
     }
     for (const fn of chain) {
       try {
         const r = await fn()
-        if (r && r.url) { cacheSet(ck, r); return r }
+        if (r && r.url) {
+          if (exclude.has(r.source)) continue
+          cacheSet(ck, r); return r
+        }
       } catch (e) { /* 下一个源 */ }
     }
   }
-  // 内置源全部失败 → 自定义源兜底
-  const custom = await callCustomSources(song, q, platform)
+  // 内置源全部失败 / 被排除 → 自定义源兜底
+  const custom = await callCustomSources(song, q, platform, exclude)
   if (custom) { cacheSet(ck, custom); return custom }
-  throw new Error('所有音源均失败')
+  throw new Error('没有可用的音源（已尝试全部音源）')
 }
 
 // ---------------- 路由 ----------------
@@ -620,7 +696,7 @@ const server = http.createServer(async (req, res) => {
   const q = u.searchParams
 
   try {
-    if (p === '/api/health') return ok(res, { status: 'ok', version: '2.3.0', time: Date.now(), customSources: sourceStore.size })
+    if (p === '/api/health') return ok(res, { status: 'ok', version: '2.4.0', time: Date.now(), customSources: sourceStore.size })
 
     if (p === '/api/share') return ok(res, await parseShare(q.get('url') || q.get('text')))
 
@@ -655,7 +731,8 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/url') {
       const song = { id: q.get('id') || '', name: q.get('name') || '', artists: q.get('artists') || q.get('artist') || '', album: q.get('album') || '' }
       if (!song.name) throw new Error('缺少歌曲名')
-      return ok(res, await resolveUrl(song, q.get('quality') || 'flac', q.get('platform') || 'wy', q.get('refresh') === '1'))
+      const ex = String(q.get('exclude') || '').split(',').map(s => s.trim()).filter(Boolean)
+      return ok(res, await resolveUrl(song, q.get('quality') || 'flac', q.get('platform') || 'wy', q.get('refresh') === '1', ex))
     }
 
     if (p === '/api/lyric') {
