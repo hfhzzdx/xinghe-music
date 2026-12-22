@@ -40,8 +40,11 @@ function startServer(port) {
     return
   }
   const nodeExec = process.execPath // Electron 自带 Node 运行时
+  // 数据目录指向 userData（可写），避免安装到 Program Files 后无法写入
+  const dataDir = path.join(app.getPath('userData'), 'data')
+  try { require('fs').mkdirSync(dataDir, { recursive: true }) } catch (e) {}
   serverProc = spawn(nodeExec, [serverScript, String(port)], {
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', XINGHE_HOST: '127.0.0.1' },
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', XINGHE_HOST: '127.0.0.1', XINGHE_DATA_DIR: dataDir },
     stdio: ['ignore', 'pipe', 'pipe']
   })
   serverProc.stdout.on('data', d => console.log('[server]', d.toString().trim()))

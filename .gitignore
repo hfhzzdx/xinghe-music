@@ -7,3 +7,5 @@ _everything_check.html
 _preview_check.html
 .DS_Store
 npm-debug.log*
+# 运行时用户数据（自定义音源等），不应入库
+server/data/
