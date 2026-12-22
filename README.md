@@ -40,6 +40,7 @@
 ## 架构
 
 ```
+Windows 桌面端：
 ┌─────────────────────────────────────────┐
 │  Web 前端 (Vue 3)  web/                │
 │  搜索/音乐馆/排行榜/收藏/下载/设置/播放   │
@@ -47,12 +48,35 @@
                │ HTTP（同源）
 ┌──────────────▼──────────────────────────┐
 │  内置代理服务 (Node 零依赖)  server/     │
-│  歌单/搜索/排行榜/歌单广场/播放链接/下载   │
+│  歌单/搜索/排行榜/歌单广场/播放链接/歌词   │
+└─────────────────────────────────────────┘
+
+安卓端（无需代理 / 无需服务器）：
+┌─────────────────────────────────────────┐
+│  Web 前端 (Vue 3)  web/                │
+│        │ 直接调用（同进程函数调用）        │
+│  内嵌解析引擎  web/embedded-api.js       │
+│  歌单/搜索/排行榜/歌单广场/播放链接/歌词   │
+│        │ window.fetch（被 CapacitorHttp  │
+│        │ 接管为原生 HTTP，绕过跨域）       │
 └─────────────────────────────────────────┘
 ```
 
 - **Windows 端**：Electron 壳自动拉起内置代理（随机端口），开箱即用。
-- **安卓端**（后续）：Capacitor 打包，需在设置里填代理地址（局域网电脑或公网服务）。
+- **安卓端**：Capacitor 打包的 APK，内嵌解析引擎直接运行在客户端内（协议与 server 完全一致），并由 CapacitorHttp 原生 HTTP 绕过跨域。**安装后直接搜索、听歌单，无需任何代理地址/服务器设置**（与落雪一致）。
+
+## 安卓版（arm64）安装与使用
+
+1. 打开 GitHub 仓库 → Actions → `构建安卓 APK (arm64)` → Run workflow，等待完成后在 Artifacts 下载 `xinghe-music-android-arm64`（也可直接使用已构建的 APK）；
+2. 解压得到 `app-arm64-v8a-debug.apk`（arm64，现代安卓手机通用；另附 `app-universal-debug.apk` 兜底）；
+3. 传到手机安装（Android 会提示允许「安装未知来源应用」）；
+4. 打开即用：搜索、音乐馆、排行榜、打开歌单、播放、滚动歌词、收藏、历史、自定义音源全部可用，**没有任何代理/网络设置项**。
+
+说明：
+
+- 应用已开启明文流量与混合内容允许（`usesCleartextTraffic` + `allowMixedContent`），http 音频直链可直接播放；
+- 下载保存到手机本地目录暂未开放（桌面端支持直接保存到指定目录），后续可通过原生存储插件补充；
+- Debug 签名 APK 可直接安装体验；正式分发可改为 release 签名。
 
 ## 快速开始（本机开发预览）
 
@@ -67,7 +91,7 @@ node server/index.js 8765
 
 ## 导入你的歌单
 
-在搜索页的导入框粘贴任意一种：
+在「音乐馆 → 打开歌单」里粘贴任意一种：
 
 - `https://music.163.com/m/playlist?id=558741684&creatorId=393678666`
 - `https://163cn.tv/bmMW5N2c`（短链自动跳转）
@@ -91,19 +115,22 @@ npm run build:win       # 产物在 dist/，含安装包
 
 ```
 星河音乐/
-├── server/index.js           # 零依赖代理服务（核心）
+├── server/index.js           # 零依赖代理服务（Windows 端 / Web 开发预览用）
 ├── web/                      # Vue3 前端（落雪风格）
 │   ├── index.html / app.js / style.css
+│   ├── embedded-api.js       # 内嵌解析引擎（安卓端直接运行，无需服务器）
 │   └── vendor/vue.global.prod.js
 ├── desktop/main.js           # Electron 主进程（内嵌代理）
-├── scripts/patch_android.py  # 安卓构建补丁（备用）
-├── capacitor.config.json     # 安卓配置（后续）
+├── scripts/patch_android.py  # 安卓构建补丁（arm64 splits + 明文网络）
+├── capacitor.config.json     # 安卓配置（Capacitor 6 + CapacitorHttp）
 ├── .github/workflows/        # 云端构建（Windows / Android）
 ├── package.json
 └── 启动星河音乐.bat          # 开发预览用（非 exe 方式）
 ```
 
 ## 接口一览
+
+桌面端（Windows / 开发预览）通过 `http://127.0.0.1:<port>/api/*` 调用；安卓端由内嵌引擎 `XingheEmbedded.call('/api/...', params)` 提供**同名同协议**的方法，无需 HTTP 层。
 
 | 接口 | 说明 |
 |---|---|
@@ -115,8 +142,10 @@ npm run build:win       # 产物在 dist/，含安装包
 | `GET /api/categories` | 歌单分类标签 |
 | `GET /api/playlists?cat=&order=&limit=&offset=` | 歌单广场 |
 | `GET /api/url?id=&name=&artists=&platform=&quality=` | 播放直链 |
-| `GET /api/download?...` | 下载音频流 |
-| `GET /api/img?url=` | 图片代理 |
+| `GET /api/lyric?id=&name=&artists=&platform=` | 歌词（LRC） |
+| `GET /api/source/*` | 自定义音源管理（落雪协议） |
+| `GET /api/download?...` | 下载音频流（仅桌面/浏览器） |
+| `GET /api/img?url=` | 图片代理（仅桌面/浏览器；安卓直接加载原图） |
 
 ## 音源说明
 
