@@ -165,7 +165,7 @@ const app = createApp({
 
     // 设置
     const allSettingGroups = [
-      { title: '基本', key: 'g1', items: [{key:'basic',label:'基本设置'},{key:'source',label:'自定义源'}] },
+      { title: '基本', key: 'g1', items: [{key:'basic',label:'基本设置'},{key:'source',label:'音源管理'}] },
       { title: '播放', key: 'g2', items: [{key:'play',label:'播放设置'},{key:'quality',label:'音质设置'}] },
       { title: '网络', key: 'g3', items: [{key:'network',label:'网络设置'}] },
       { title: '关于', key: 'g4', items: [{key:'about',label:'关于 星河音乐'}] }
@@ -173,11 +173,32 @@ const app = createApp({
     // 安卓端不显示「网络设置」（内置解析引擎，无代理地址概念）
     const settingGroups = computed(() => isEmbedded ? allSettingGroups.filter(g => g.key !== 'g3') : allSettingGroups)
     const curSetting = ref('basic')
-    const builtinSources = [
-      { name: '溯音酷我 · 聚合音源', desc: '全平台搜歌兜底，FLAC/320K/128K 多码率', status: '初始化成功' },
-      { name: '酷我官方 · 直链源', desc: '搜索→rid→convert 官方链路', status: '可用' },
-      { name: '溯音163 · 网易源', desc: '网易云免费歌曲直链', status: '可用' }
-    ]
+    const srcPrefs = ref(loadLS('srcPrefs', {}))
+    const builtinSources = ref([
+      { key: 'qq', name: 'QQ 音乐 · 官方直链', desc: 'QQ 官方接口解析，仅免费曲目可用；按歌曲 ID 精准对应原曲', enabled: srcPrefs.value.qq !== false },
+      { key: 'wy', name: '网易云音乐 · 直连 / 精确匹配', desc: '网易云免费曲目直连；其他列表按歌名 + 歌手 + 时长精确匹配原曲', enabled: srcPrefs.value.wy !== false }
+    ])
+    function hasAnySourceEnabled(){
+      return builtinSources.value.some(s => s.enabled) || customSources.value.some(s => s.enabled)
+    }
+    function onBuiltinSourceChange(s, e){
+      if(!hasAnySourceEnabled()){
+        s.enabled = true
+        if(e && e.target) e.target.checked = true
+        showToast('至少保留一个启用的音源')
+        return
+      }
+      const p = {}
+      builtinSources.value.forEach(x => { p[x.key] = !!x.enabled })
+      saveLS('srcPrefs', p)
+      showToast(s.enabled ? ('已启用：' + s.name) : ('已禁用：' + s.name))
+    }
+    function buildUseList(){
+      const list = []
+      builtinSources.value.forEach(s => { if(s.enabled) list.push(s.key) })
+      customSources.value.forEach(s => { if(s.enabled) list.push('custom:' + s.id) })
+      return list
+    }
     const themes = [
       { key: 'green', label: '绿意盎然', color: '#3ec98a' },
       { key: 'blue', label: '海阔天空', color: '#4a90e2' },
@@ -381,7 +402,7 @@ const app = createApp({
       const seq = ++searchSeq
       lastKeyword.value=kw; searched.value=true; searching.value=true
       try{
-        // 聚合搜索：歌曲（网易+酷我合并去重）与列表并行搜索
+        // 聚合搜索：歌曲（内置网易源）与列表并行搜索
         const [songRes, plRes] = await Promise.all([
           api('/api/search',{q:kw,limit:30,source:'all'}).catch(e=>({code:-1,message:'连接服务失败'})),
           api('/api/search',{q:kw,type:'playlist',limit:30}).catch(()=>({code:-1}))
@@ -545,7 +566,8 @@ const app = createApp({
 
     async function saveDownloadTask(item, s, quality){
       try{
-        const d=await api('/api/url',{id:s.id||'',name:s.name,artists:s.artists||'',album:s.album||'',platform:s.platform||'wy',quality})
+        const use = buildUseList().join(',')
+        const d=await api('/api/url',{id:s.id||'',name:s.name,artists:s.artists||'',album:s.album||'',duration:s.duration||0,platform:s.platform||'wy',quality,use})
         if(d.code!==0||!d.data.url)throw new Error(d.message||'无法解析链接')
         if(isElectron){
           const res=await window.desktopAPI.saveDownload({url:d.data.url,name:s.name,artists:s.artists,id:s.id||'',platform:s.platform||'wy',quality:d.data.quality||quality})
@@ -566,7 +588,7 @@ const app = createApp({
             res = await plugin.download({url:d.data.url, filename, mime})
           }catch(err1){
             // 直链可能过期（410），强制刷新重新解析后重试一次
-            const d2 = await api('/api/url',{id:s.id||'',name:s.name,artists:s.artists||'',album:s.album||'',platform:s.platform||'wy',quality,refresh:'1'})
+            const d2 = await api('/api/url',{id:s.id||'',name:s.name,artists:s.artists||'',album:s.album||'',duration:s.duration||0,platform:s.platform||'wy',quality,refresh:'1',use})
             if(d2.code!==0 || !d2.data || !d2.data.url) throw err1
             res = await plugin.download({url:d2.data.url, filename, mime})
           }
@@ -577,7 +599,7 @@ const app = createApp({
           }else throw new Error('保存失败')
         }else{
           // 浏览器模式：生成下载链接，由用户确认保存位置
-          item.href='/api/download?id='+encodeURIComponent(s.id||'')+'&name='+encodeURIComponent(s.name)+'&artists='+encodeURIComponent(s.artists||'')+'&platform='+encodeURIComponent(s.platform||'wy')+'&quality='+encodeURIComponent(quality)
+          item.href='/api/download?id='+encodeURIComponent(s.id||'')+'&name='+encodeURIComponent(s.name)+'&artists='+encodeURIComponent(s.artists||'')+'&duration='+encodeURIComponent(s.duration||0)+'&platform='+encodeURIComponent(s.platform||'wy')+'&quality='+encodeURIComponent(quality)+'&use='+encodeURIComponent(use)
           item.status='done';item.statusText='点击下载'
           const a=document.createElement('a');a.href=item.href;a.download=s.name;document.body.appendChild(a);a.click();a.remove()
         }
@@ -640,7 +662,13 @@ const app = createApp({
       reader.readAsText(f)
       e.target.value=''
     }
-    async function toggleSource(s){
+    async function toggleSource(s, e){
+      if(!s.enabled && !hasAnySourceEnabled()){
+        s.enabled = true
+        if(e && e.target) e.target.checked = true
+        showToast('至少保留一个启用的音源')
+        return
+      }
       try{await apiPost('/api/source/toggle',{id:s.id,enabled:s.enabled})}
       catch(e){}
       saveLS('customSources',customSources.value);showToast(s.enabled?'已启用':'已禁用')
@@ -677,6 +705,7 @@ const app = createApp({
       const p = { id:s.id||'', name:s.name, artists:s.artists||'', album:s.album||'', duration:s.duration||0, platform:s.platform||'wy', quality:quality.value }
       if(opts.refresh) p.refresh = '1'
       if(failedSources.length) p.exclude = failedSources.join(',')
+      p.use = buildUseList().join(',')
       return p
     }
     function giveUpPlayback(s, err){
@@ -694,6 +723,11 @@ const app = createApp({
     function switchSourceForPlay(s, err, resumeAt){
       if(!wantPlaying || !s || current.value !== s) return
       if(retryTimer) return
+      // 解析阶段就失败：说明当前启用的音源都无法解析该曲，直接按失败处理（不重复请求）
+      if(!currentSourceName){
+        giveUpPlayback(s, err || new Error('没有可用的音源'))
+        return
+      }
       // 记录当前失败/卡顿的音源，下次解析时排除并换源
       if(currentSourceName && failedSources.indexOf(currentSourceName) < 0) failedSources.push(currentSourceName)
       currentSourceName = ''
@@ -872,7 +906,7 @@ const app = createApp({
       if(!s||!s.name){ lyricLoading.value=false; return }
       lyricLoading.value=true
       try{
-        const d=await api('/api/lyric',{id:s.id||'',name:s.name,artists:s.artists||'',platform:s.platform||'wy'})
+        const d=await api('/api/lyric',{id:s.id||'',name:s.name,artists:s.artists||'',platform:s.platform||'wy',duration:s.duration||0})
         if(rid!==lyricReq) return
         if(d.code===0&&d.data){
           const main=parseLrc(d.data.lyric||'')
@@ -965,7 +999,7 @@ const app = createApp({
       ranks, curRank, rankSongs, favView, favorites, savedPlaylists,
       hisView, historySongs, historyPlaylists, clearHistory, removeHistoryPl, fmtDate,
       downloads, dlFilter, filteredDownloads, downloadDir, androidDlName, refreshDownloadDir, chooseDownloadDir, resetDownloadDir, openDownloadDir, retryDownload, downloadAll,
-      settingGroups, curSetting, builtinSources, themes, theme, curThemeLabel, showAnim, minToTray, quality, dlQuality,
+      settingGroups, curSetting, builtinSources, onBuiltinSourceChange, themes, theme, curThemeLabel, showAnim, minToTray, quality, dlQuality,
       playMode, playCfg, qualityCfg, qualityLabel, customSources, sourceUrl, sourceMsg, sourceErr, srcImporting, carLyric,
       importSourceUrl, onSourceFile, toggleSource, removeSource,
       bgImage, bgUrl, bgStyle, pickBgFile, onBgFile, applyBgUrl, clearBg, bgFileInput, sourceFileInput, pickSourceFile,

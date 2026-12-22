@@ -149,7 +149,7 @@ async function wyPlaylist(id) {
     description: pl.description || '',
     total: pl.trackCount || tracks.length,
     songs: tracks.map(t => ({
-      id: String(t.id), name: t.name,
+      id: String(t.id), name: t.name, platform: 'wy',
       artists: (t.artists || t.ar || []).map(a => a.name).join('/'),
       album: (t.album || t.al).name || '',
       duration: Math.floor((t.duration || t.dt || 0) / 1000),
@@ -225,7 +225,7 @@ async function wyPlaylistSearch(keyword, limit) {
   return { platform: 'wy', keyword, total: r.playlistCount || list.length, list }
 }
 
-// ---------------- 歌词（网易） ----------------
+// ---------------- 歌词（网易 / QQ / 酷狗兜底） ----------------
 const lyricCache = new Map()
 async function wyLyricById(id) {
   if (!id) return { lyric: '', tlyric: '' }
@@ -247,26 +247,145 @@ async function wyLyricById(id) {
   if (lyricCache.size > 300) lyricCache.delete(lyricCache.keys().next().value)
   return out
 }
-// 解析歌词：网易平台数字 id 直接取；其余平台按「歌名 歌手」搜索匹配网易歌曲
+function b64ToUtf8(b64) {
+  try {
+    if (typeof Buffer !== 'undefined') return Buffer.from(String(b64 || ''), 'base64').toString('utf8')
+    const bin = atob(String(b64 || ''))
+    const bytes = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+    return new TextDecoder('utf-8').decode(bytes)
+  } catch (e) { return '' }
+}
+function decodeHtmlKeepLines(s) {
+  return String(s || '')
+    .replace(/&#(\d+);/g, (m, n) => { try { return String.fromCharCode(Number(n)) } catch (e) { return m } })
+    .replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&')
+}
+async function qqLyric(mid) {
+  if (!mid) return { lyric: '', tlyric: '' }
+  const d = await fetchJson(`https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=${encodeURIComponent(mid)}&format=json&nobase64=1`, {
+    headers: { 'Referer': 'https://y.qq.com/' }, timeout: 8000
+  })
+  return { lyric: decodeHtmlKeepLines(d.lyric || ''), tlyric: decodeHtmlKeepLines(d.trans || '') }
+}
+async function kugouLyric(name, artists, duration) {
+  if (!name) return { lyric: '' }
+  const durMs = Math.round((Number(duration) || 0) * 1000)
+  const fetchCands = async (kw) => {
+    try {
+      const d = await fetchJson(`https://krcs.kugou.com/search?ver=1&man=yes&client=mobi&keyword=${encodeURIComponent(kw)}${durMs ? '&duration=' + durMs : ''}&hash=`, { mobile: true, timeout: 8000 })
+      return (d.candidates || [])
+    } catch (e) { return [] }
+  }
+  let cands = await fetchCands((name + ' ' + (artists || '')).trim())
+  if (!cands.length && artists) cands = await fetchCands(name)
+  cands = cands.filter(c => c && c.id && c.accesskey)
+  if (!cands.length) return { lyric: '' }
+  const target = normKw(name)
+  const score = (c) => {
+    let sc = 0
+    if (normKw(c.song) === target) sc += 10
+    else if (titleMatch(c.song, name)) sc += 4
+    if (artists && artistMatch(artists, c.singer)) sc += 6
+    if (durMs && c.duration) {
+      const diff = Math.abs(Number(c.duration) - durMs)
+      if (diff < 3000) sc += 4
+      else if (diff < 12000) sc += 1
+    }
+    if (/翻唱|伴奏|试听|铃声|dj|remix/i.test(String(c.song || '') + ' ' + String(c.singer || ''))) sc -= 8
+    return sc
+  }
+  cands.sort((a, b) => score(b) - score(a))
+  if (score(cands[0]) <= 0) return { lyric: '' }
+  const top = cands[0]
+  const dl = await fetchJson(`https://lyrics.kugou.com/download?ver=1&client=pc&id=${encodeURIComponent(top.id)}&accesskey=${encodeURIComponent(top.accesskey)}&fmt=lrc&charset=utf8`, { mobile: true, timeout: 8000 })
+  return { lyric: b64ToUtf8(dl.content || '') }
+}
+// 在网易搜索候选里找「原曲」并取歌词；必须歌词非空才算命中（避免匹配到无歌词的翻唱/钢琴版）
+async function wyLyricMatch(song) {
+  const target = normKw(song.name)
+  if (!target) return null
+  const queries = []
+  const withArtist = (song.name + ' ' + (song.artists || '')).trim()
+  if (withArtist) queries.push(withArtist)
+  if (song.name && song.name !== withArtist) queries.push(song.name)
+  const all = []
+  const seen = new Set()
+  for (const q of queries) {
+    try {
+      const r = await wySearch(q, 15)
+      for (const s of (r.songs || [])) { if (!seen.has(s.id)) { seen.add(s.id); all.push(s) } }
+      if (all.length >= 10) break
+    } catch (e) { /* 下一个关键词 */ }
+  }
+  const strict = all.filter(s => {
+    if (normKw(s.name) !== target) return false
+    if (isJunkSong(s)) return false
+    if (song.artists && !artistMatch(song.artists, s.artists)) return false
+    if (song.duration && s.duration) {
+      const e = Number(song.duration), d = Number(s.duration)
+      if (e >= 60 && Math.abs(d - e) > Math.max(15, e * 0.15)) return false
+    }
+    return true
+  })
+  let cand = strict
+  if (!cand.length) {
+    // 放宽：歌名包含匹配 + 歌手匹配，仍排除翻唱/伴奏
+    cand = all.filter(s => !isJunkSong(s) && !!(song.artists && artistMatch(song.artists, s.artists)) && titleMatch(s.name, song.name))
+  }
+  if (!cand.length) return null
+  if (song.duration) cand.sort((a, b) => Math.abs((a.duration || 0) - song.duration) - Math.abs((b.duration || 0) - song.duration))
+  for (const c of cand.slice(0, 3)) {
+    try {
+      const r = await wyLyricById(String(c.id))
+      if (r.lyric && r.lyric.trim()) return { id: String(c.id), lyric: r.lyric, tlyric: r.tlyric || '' }
+    } catch (e) { /* 试下一首 */ }
+  }
+  return null
+}
+// 解析歌词：网易直取/精确匹配 → QQ 官方 → 酷狗兜底，任一路径有非空歌词即返回
 async function getLyric(song) {
   const platform = song.platform || 'wy'
-  let wyId = (platform === 'wy' && /^\d+$/.test(String(song.id))) ? String(song.id) : ''
-  if (!wyId && song.name) {
+  const idStr = String(song.id || '')
+  // 1) 网易歌曲：数字 id 直取
+  if (platform === 'wy' && /^\d+$/.test(idStr)) {
     try {
-      const r = await wySearch((song.name + ' ' + (song.artists || '')).trim(), 5, true)
-      const target = normKw(song.name)
-      const hit = r.songs.find(x => normKw(x.name) === target) ||
-        r.songs.find(x => titleMatch(x.name, song.name)) || r.songs[0]
-      if (hit) wyId = String(hit.id)
-    } catch (e) { /* 搜索失败按无歌词处理 */ }
+      const r = await wyLyricById(idStr)
+      if (r.lyric && r.lyric.trim()) return { lyric: r.lyric, tlyric: r.tlyric || '', matched: idStr }
+    } catch (e) { /* 继续兜底 */ }
   }
-  if (!wyId) return { lyric: '', tlyric: '', matched: null }
+  // 2) QQ 歌曲：官方歌词（mid）
+  if (platform === 'qq' && /^[0-9A-Za-z]{10,}$/.test(idStr)) {
+    try {
+      const q = await qqLyric(idStr)
+      if (q.lyric && q.lyric.trim()) {
+        let tlyric = q.tlyric || ''
+        if (!tlyric) {
+          try { const m = await wyLyricMatch(song); if (m && m.tlyric) tlyric = m.tlyric } catch (e) { /* 无译文 */ }
+        }
+        return { lyric: q.lyric, tlyric, matched: idStr }
+      }
+    } catch (e) { /* 继续兜底 */ }
+  }
+  // 3) 网易搜索精确匹配（有歌词才算）
   try {
-    const r = await wyLyricById(wyId)
-    return { lyric: r.lyric, tlyric: r.tlyric, matched: wyId }
-  } catch (e) {
-    return { lyric: '', tlyric: '', matched: wyId }
+    const m = await wyLyricMatch(song)
+    if (m && m.lyric) return { lyric: m.lyric, tlyric: m.tlyric || '', matched: m.id }
+  } catch (e) { /* 继续兜底 */ }
+  // 4) 酷狗歌词兜底
+  try {
+    const k = await kugouLyric(song.name, song.artists, song.duration)
+    if (k.lyric && k.lyric.trim()) return { lyric: k.lyric, tlyric: '', matched: idStr || null }
+  } catch (e) { /* 继续兜底 */ }
+  // 5) id 可能是 QQ mid（非 qq 平台也再试一次）
+  if (platform !== 'qq' && /^[0-9A-Za-z]{10,}$/.test(idStr)) {
+    try {
+      const q = await qqLyric(idStr)
+      if (q.lyric && q.lyric.trim()) return { lyric: q.lyric, tlyric: q.tlyric || '', matched: idStr }
+    } catch (e) { /* 无歌词 */ }
   }
+  return { lyric: '', tlyric: '', matched: null }
 }
 
 async function wyToplist() {
@@ -370,7 +489,7 @@ async function qqPlaylist(id) {
     const al = t.album || {}
     const name = String(t.name || t.title || '').trim()
     return {
-      id: String(t.mid || (t.file && t.file.media_mid) || t.id || ''),
+      id: String(t.mid || (t.file && t.file.media_mid) || t.id || ''), platform: 'qq',
       name: name || String(t.title || ''),
       artists: (t.singer || []).map(s => s.name).filter(Boolean).join('/'),
       album: String(al.name || al.title || ''),
@@ -399,7 +518,7 @@ async function ximalayaPlaylist(id) {
   const ti = data.tracksInfo || {}
   const cover = (main.cover || '').replace(/^\/\//, 'https://')
   const mapTrack = (t) => ({
-    id: String(t.trackId), name: t.title,
+    id: String(t.trackId), name: t.title, platform: 'ximalaya',
     artists: anchor.anchorName || '喜马拉雅', album: main.albumTitle || '',
     duration: Math.floor((t.duration || 0) / 1000),
     pic: String(t.cover || cover).replace(/^\/\//, 'https://')
@@ -696,10 +815,12 @@ function persistSources() {
   } catch (e) { console.error('保存自定义源失败', e.message) }
 }
 
-async function callCustomSources(song, quality, platform, exclude) {
+async function callCustomSources(song, quality, platform, exclude, use) {
   const results = []
   for (const s of sourceStore.values()) {
     if (s.enabled === false || !s.handler) continue
+    // use 为已启用的音源集合（元素形如 qq / wy / custom:<id>）；未传则不限制
+    if (use && !use.has('custom:' + s.id)) continue
     if (exclude && exclude.has('自定义源·' + s.name)) continue
     const info = { musicInfo: { id: song.id, name: song.name, artists: song.artists, album: song.album, duration: song.duration }, type: quality }
     results.push(
@@ -717,20 +838,25 @@ async function callCustomSources(song, quality, platform, exclude) {
   return null
 }
 
-// 统一解析：内置源音质降级链 + 自定义源兜底
+// 统一解析：按已启用音源（use）选择内置源 + 自定义源
 // forceRefresh=true 时跳过缓存（用于下载遇到过期直链时重试）
 // excludeList: 已失败/卡顿的音源名称列表，用于「换源重试」（跳过这些源，尝试下一个）
-async function resolveUrl(song, quality, platform, forceRefresh, excludeList) {
+// useList: 前端启用的音源标识列表（qq / wy / custom:<id>）；为空表示不限制
+async function resolveUrl(song, quality, platform, forceRefresh, excludeList, useList) {
   const exclude = new Set((excludeList || []).map(x => String(x || '').trim()).filter(Boolean))
-  const ck = [song.id, song.name, song.artists, quality].join('|')
+  const useRaw = (useList || []).map(x => String(x || '').trim()).filter(Boolean)
+  const use = useRaw.length ? new Set(useRaw) : null
+  const useKey = use ? [...use].sort().join(',') : '*'
+  const ck = [song.id, song.name, song.artists, quality, useKey].join('|')
   if (!forceRefresh) {
     const hit = cacheGet(ck)
     if (hit && hit.url && !exclude.has(hit.source)) return hit
   }
   const q = String(quality || 'flac').toLowerCase()
   const chain = []
-  if (platform === 'qq') chain.push(() => qqOfficial(song))
-  chain.push(() => suyin163(song, platform))
+  const isQQ = platform === 'qq' || (!/^\d+$/.test(String(song.id || '')) && /^[0-9A-Za-z]{10,}$/.test(String(song.id || '')))
+  if ((!use || use.has('qq')) && isQQ) chain.push(() => qqOfficial(song))
+  if (!use || use.has('wy')) chain.push(() => suyin163(song, platform))
   for (const fn of chain) {
     try {
       const r = await fn()
@@ -740,8 +866,17 @@ async function resolveUrl(song, quality, platform, forceRefresh, excludeList) {
       }
     } catch (e) { /* 下一个源 */ }
   }
-  const custom = await callCustomSources(song, q, platform, exclude)
-  if (custom) { cacheSet(ck, custom); return custom }
+  if (!use || [...use].some(x => x.startsWith('custom:'))) {
+    const custom = await callCustomSources(song, q, platform, exclude, use)
+    if (custom) { cacheSet(ck, custom); return custom }
+  }
+  if (use) {
+    const names = []
+    if (use.has('qq') && (platform === 'qq' || isQQ)) names.push('QQ官方')
+    if (use.has('wy')) names.push('网易音乐')
+    if ([...use].some(x => x.startsWith('custom:'))) names.push('自定义音源')
+    throw new Error('已启用的音源（' + (names.join(' / ') || '无') + '）均无法解析该歌曲')
+  }
   throw new Error('没有可用的音源（已尝试全部音源）')
 }
 
@@ -753,7 +888,7 @@ const server = http.createServer(async (req, res) => {
   const q = u.searchParams
 
   try {
-    if (p === '/api/health') return ok(res, { status: 'ok', version: '2.4.4', time: Date.now(), customSources: sourceStore.size })
+    if (p === '/api/health') return ok(res, { status: 'ok', version: '3.0.0', time: Date.now(), customSources: sourceStore.size })
 
     if (p === '/api/share') return ok(res, await parseShare(q.get('url') || q.get('text')))
 
@@ -788,11 +923,12 @@ const server = http.createServer(async (req, res) => {
       const song = { id: q.get('id') || '', name: q.get('name') || '', artists: q.get('artists') || q.get('artist') || '', album: q.get('album') || '', duration: Number(q.get('duration')) || 0 }
       if (!song.name) throw new Error('缺少歌曲名')
       const ex = String(q.get('exclude') || '').split(',').map(s => s.trim()).filter(Boolean)
-      return ok(res, await resolveUrl(song, q.get('quality') || 'flac', q.get('platform') || 'wy', q.get('refresh') === '1', ex))
+      const use = String(q.get('use') || '').split(',').map(s => s.trim()).filter(Boolean)
+      return ok(res, await resolveUrl(song, q.get('quality') || 'flac', q.get('platform') || 'wy', q.get('refresh') === '1', ex, use))
     }
 
     if (p === '/api/lyric') {
-      const song = { id: q.get('id') || '', name: q.get('name') || '', artists: q.get('artists') || q.get('artist') || '', platform: q.get('platform') || 'wy' }
+      const song = { id: q.get('id') || '', name: q.get('name') || '', artists: q.get('artists') || q.get('artist') || '', platform: q.get('platform') || 'wy', duration: Number(q.get('duration')) || 0 }
       if (!song.name && !song.id) throw new Error('缺少歌曲信息')
       return ok(res, await getLyric(song))
     }
@@ -847,17 +983,17 @@ const server = http.createServer(async (req, res) => {
 
     // 下载代理（浏览器模式兜底；桌面端用 IPC 直接写文件）
     if (p === '/api/download') {
-      const song = { id: q.get('id') || '', name: q.get('name') || '', artists: q.get('artists') || q.get('artist') || '', album: q.get('album') || '' }
+      const song = { id: q.get('id') || '', name: q.get('name') || '', artists: q.get('artists') || q.get('artist') || '', album: q.get('album') || '', duration: Number(q.get('duration')) || 0 }
       if (!song.name) throw new Error('缺少歌曲名')
       const quality = q.get('quality') || '128k'
       const platform = q.get('platform') || 'wy'
-      let r = await resolveUrl(song, quality, platform)
+      const use = String(q.get('use') || '').split(',').map(s => s.trim()).filter(Boolean)
+      let r = await resolveUrl(song, quality, platform, false, [], use)
       let ar = await fetchText(r.url, { timeout: 30000 })
       let buf = ar.buffer()
-      // 直链过期（410/空内容）→ 清缓存强制刷新重解析一次
+      // 直链过期（410/空内容）→ 强制刷新重解析一次
       if (ar.status >= 400 || buf.length < 1024) {
-        cache.delete([song.id, song.name, song.artists, quality].join('|'))
-        r = await resolveUrl(song, quality, platform, true)
+        r = await resolveUrl(song, quality, platform, true, [], use)
         ar = await fetchText(r.url, { timeout: 30000 })
         buf = ar.buffer()
       }

@@ -71,7 +71,7 @@
             <input v-model="keyword" @input="onKeywordInput" @keyup.enter="doSearch" class="import-input" placeholder="输入歌曲名 / 歌手名，输入即搜…" type="search">
             <button class="btn-green" @click="doSearch">搜索</button>
           </div>
-          <p class="hint-sub">支持网易云音乐 · 酷我音乐双音源，输入关键词自动搜索歌曲与歌单</p>
+          <p class="hint-sub">聚合搜索 · 输入关键词自动搜索歌曲与歌单</p>
           <p class="hint-sub">歌单导入请前往「音乐馆 → 打开歌单」</p>
         </div>
         <div v-else>
@@ -285,25 +285,19 @@
             </div>
           </template>
 
-          <!-- 自定义源 -->
+          <!-- 音源管理 -->
           <template v-else-if="curSetting==='source'">
-            <h3>自定义源管理</h3>
-            <p class="set-note">内置音源开箱即用。你也可以导入落雪协议的自定义音源 JS（在线 URL 或本地文件），导入后自动参与播放链接解析。</p>
-            <div class="import-source-box">
-              <div class="src-import-row">
-                <input v-model="sourceUrl" class="set-input inline" placeholder="在线音源 URL（raw js 地址）">
-                <button class="btn-green" @click="importSourceUrl" :disabled="srcImporting">{{ srcImporting?'导入中…':'在线导入' }}</button>
-                <button class="btn-outline" @click="pickSourceFile">离线导入 JS 文件</button>
-                <input type="file" ref="sourceFileInput" accept=".js,text/javascript,application/javascript" style="display:none" @change="onSourceFile">
-              </div>
-              <p class="hint-sub" v-if="sourceMsg" :class="{err:sourceErr}">{{ sourceMsg }}</p>
-            </div>
-            <div class="set-subtitle">内置音源</div>
+            <h3>音源管理</h3>
+            <p class="set-note">选择播放时使用的音源，可多选。关闭的音源不会参与解析，至少保留一个启用。内置音源开箱即用，也可以导入落雪协议的自定义音源 JS（在线 URL 或本地文件），导入后同样受开关控制。</p>
+            <div class="set-subtitle">内置音源（{{ builtinSources.filter(s=>s.enabled).length }}/{{ builtinSources.length }}）</div>
             <div class="source-list">
-              <div class="source-card" v-for="s in builtinSources" :key="s.name">
-                <span class="source-dot"></span>
-                <div><div class="source-name">{{ s.name }}</div><div class="source-desc">{{ s.desc }}</div></div>
-                <span class="source-status">✓ {{ s.status }}</span>
+              <div class="source-card" v-for="s in builtinSources" :key="s.key" :class="{off:!s.enabled}">
+                <span class="source-dot" :style="{background:s.enabled?'var(--green)':'#bbb'}"></span>
+                <div class="src-info">
+                  <div class="source-name">{{ s.name }}</div>
+                  <div class="source-desc">{{ s.desc }}</div>
+                </div>
+                <label class="switch"><input type="checkbox" v-model="s.enabled" @change="onBuiltinSourceChange(s, $event)"><span class="slider"></span></label>
               </div>
             </div>
             <div class="set-subtitle">已导入的自定义音源（{{ customSources.length }}）</div>
@@ -314,10 +308,20 @@
                   <div class="source-name">{{ s.name }} <span class="src-ver" v-if="s.version">v{{ s.version }}</span></div>
                   <div class="source-desc">{{ (s.platforms||[]).join(' / ') || '未上报平台' }} · {{ s.id }}</div>
                 </div>
-                <label class="switch"><input type="checkbox" v-model="s.enabled" @change="toggleSource(s)"><span class="slider"></span></label>
+                <label class="switch"><input type="checkbox" v-model="s.enabled" @change="toggleSource(s, $event)"><span class="slider"></span></label>
                 <button class="mini-btn danger" @click="removeSource(s)">删除</button>
               </div>
               <div v-if="!customSources.length" class="empty-small">还没有导入自定义音源</div>
+            </div>
+            <div class="set-subtitle">导入自定义音源</div>
+            <div class="import-source-box">
+              <div class="src-import-row">
+                <input v-model="sourceUrl" class="set-input inline" placeholder="在线音源 URL（raw js 地址）">
+                <button class="btn-green" @click="importSourceUrl" :disabled="srcImporting">{{ srcImporting?'导入中…':'在线导入' }}</button>
+                <button class="btn-outline" @click="pickSourceFile">离线导入 JS 文件</button>
+                <input type="file" ref="sourceFileInput" accept=".js,text/javascript,application/javascript" style="display:none" @change="onSourceFile">
+              </div>
+              <p class="hint-sub" v-if="sourceMsg" :class="{err:sourceErr}">{{ sourceMsg }}</p>
             </div>
           </template>
 
@@ -384,8 +388,8 @@
             <div class="about-card">
               <div class="about-logo">✦</div>
               <div class="about-name">星河音乐 Xinghe Music</div>
-              <div class="about-ver">v2.4.4 · 跨平台音乐客户端</div>
-              <p>支持网易云 / QQ / 汽水 / 喜马拉雅 歌单导入与歌单搜索、多音源播放链接解析、断线缓冲自动续播、自定义音源、本地收藏/历史/下载。参考落雪音乐客户端架构设计。</p>
+              <div class="about-ver">v3.0.0 · 跨平台音乐客户端</div>
+              <p>支持多平台列表导入与搜索、可配置音源（多选）、播放断线自动换源续播、自定义音源、本地收藏/历史/下载。参考落雪音乐客户端架构设计。</p>
               <p class="about-tip">仅供个人学习研究，请尊重音乐版权，支持正版。</p>
             </div>
           </template>
