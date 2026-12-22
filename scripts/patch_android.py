@@ -106,6 +106,37 @@ if 'WRITE_EXTERNAL_STORAGE' not in x:
         x = x.replace('<application ', perm + '\n    <application ', 1)
     changed = True
     print('已添加旧版存储权限(maxSdkVersion=28)')
+
+# 后台播放保活所需权限：唤醒锁、前台服务（mediaPlayback）、通知
+extra_perms = [
+    'android.permission.WAKE_LOCK',
+    'android.permission.FOREGROUND_SERVICE',
+    'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK',
+    'android.permission.POST_NOTIFICATIONS',
+]
+perm_lines = ''
+for pn in extra_perms:
+    if pn.split('.')[-1] not in x:
+        perm_lines += '    <uses-permission android:name="%s" />\n' % pn
+if perm_lines:
+    if 'android.permission.INTERNET' in x:
+        x = re.sub(r'(<uses-permission[^>]*android\.permission\.INTERNET[^>]*/>)',
+                   lambda m: m.group(1) + '\n' + perm_lines.rstrip('\n'), x, count=1)
+    else:
+        x = x.replace('<application ', perm_lines + '    <application ', 1)
+    changed = True
+    print('已添加后台播放保活权限')
+
+# 前台播放服务声明（XinghePlayService）
+if 'XinghePlayService' not in x:
+    svc = ('    <service android:name=".XinghePlayService" android:exported="false" '
+           'android:foregroundServiceType="mediaPlayback" />\n')
+    if '</application>' in x:
+        x = x.replace('</application>', svc + '    </application>', 1)
+        changed = True
+        print('已声明前台播放服务 XinghePlayService')
+    else:
+        print('警告: 未找到 </application>，跳过服务声明')
 if changed:
     open(m, 'w', encoding='utf-8').write(x)
 
@@ -119,7 +150,7 @@ if not main_activities:
     print('警告: 未找到 MainActivity.java，跳过插件注入')
 else:
     java_dir = os.path.dirname(main_activities[0])
-    for cls in ('XingheDownloadPlugin', 'XingheMediaPlugin'):
+    for cls in ('XingheDownloadPlugin', 'XingheMediaPlugin', 'XinghePlayService'):
         p_src = os.path.join(plugins_dir, cls + '.java')
         if os.path.exists(p_src):
             shutil.copyfile(p_src, os.path.join(java_dir, cls + '.java'))

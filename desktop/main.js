@@ -3,7 +3,7 @@
  * 启动时自动拉起内置代理服务（子进程），随机端口，加载前端。
  */
 'use strict'
-const { app, BrowserWindow, ipcMain, dialog, Tray, Menu, shell } = require('electron')
+const { app, BrowserWindow, ipcMain, dialog, Tray, Menu, shell, powerSaveBlocker } = require('electron')
 const path = require('path')
 const fs = require('fs')
 const { spawn } = require('child_process')
@@ -78,6 +78,8 @@ async function createWindow() {
     autoHideMenuBar: true, // 隐藏默认菜单栏（File/Edit/View/Window/Help）
     webPreferences: {
       nodeIntegration: false, contextIsolation: true, webSecurity: false,
+      // 关闭后台节流：最小化/隐藏到托盘时也保持定时器正常，卡顿后才能自动换源续播
+      backgroundThrottling: false,
       preload: path.join(__dirname, 'preload.js')
     }
   })
@@ -150,6 +152,21 @@ ipcMain.on('store-set', (e, key, value) => {
   if (value === undefined || value === null) delete d[key]
   else d[key] = String(value)
   writeStore(d)
+})
+
+// 播放期间阻止系统休眠（前端播放/暂停时通过 preload 通知），避免睡眠导致播放卡死
+let powerBlockerId = -1
+ipcMain.on('set-playing', (e, playing) => {
+  try {
+    if (playing) {
+      if (powerBlockerId < 0 || !powerSaveBlocker.isStarted(powerBlockerId)) {
+        powerBlockerId = powerSaveBlocker.start('prevent-app-suspension')
+      }
+    } else if (powerBlockerId >= 0) {
+      powerSaveBlocker.stop(powerBlockerId)
+      powerBlockerId = -1
+    }
+  } catch (er) { /* 忽略 */ }
 })
 
 // 接收前端偏好设置（最小化到托盘等）

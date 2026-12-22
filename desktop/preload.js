@@ -10,5 +10,6 @@ contextBridge.exposeInMainWorld('desktopAPI', {
   openDownloadDir: () => ipcRenderer.invoke('open-download-dir'),
   saveDownload: (task) => ipcRenderer.invoke('save-download', task),
   storeGetAll: () => ipcRenderer.sendSync('store-get-all'),
-  storeSet: (key, value) => ipcRenderer.send('store-set', key, value)
+  storeSet: (key, value) => ipcRenderer.send('store-set', key, value),
+  setPlaying: (playing) => ipcRenderer.send('set-playing', !!playing)
 })

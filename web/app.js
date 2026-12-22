@@ -138,6 +138,8 @@ const app = createApp({
     }
     let lastMediaKey = ''
     function publishMedia(force){
+      // 桌面端：播放期间阻止系统休眠/后台冻结，保证卡顿后看门狗仍能自动换源续播
+      try{ if(window.desktopAPI && typeof window.desktopAPI.setPlaying === 'function') window.desktopAPI.setPlaying(!!wantPlaying) }catch(e){}
       if(!isNativeCap || !current.value) return
       const p = nativeMediaPlugin()
       if(!p || typeof p.update !== 'function') return
@@ -150,7 +152,8 @@ const app = createApp({
       const payload = {
         title: s.name || '', artist: s.artists || '', album: s.album || '',
         songName: s.name || '', lyric: lyric, hasCarLyric: !!carLyric.value,
-        isPlaying: !!(wantPlaying && playing.value),
+        // 用「是否处于播放意图」而非实际出声状态：缓冲卡住的瞬间也要保持原生唤醒/心跳，避免熄屏后被冻结
+        isPlaying: !!wantPlaying,
         position: Math.floor((audio.currentTime || 0) * 1000),
         duration: Math.floor((duration.value || 0) * 1000)
       }
@@ -698,9 +701,20 @@ const app = createApp({
     let playGen = 0, wantPlaying = false, retryTimer = null
     let switchCount = 0, failedSources = [], currentSourceName = ''
     let lastPos = 0, lastProgressAt = 0
+    let pendingSwitchPos = 0
 
     function setBuffering(on, text){ buffering.value = !!on; bufferingText.value = text || '' }
-    function clearRetryTimer(){ if(retryTimer){ clearTimeout(retryTimer); retryTimer = null } }
+    function clearRetryTimer(){ retryTimer = null; pendingSwitchPos = 0 }
+    // 待执行的换源（原 setTimeout 在后台/熄屏时会被系统限流甚至冻结，改为由看门狗与原生心跳驱动）
+    function runPendingSwitch(){
+      if(!retryTimer || Date.now() < retryTimer) return false
+      retryTimer = null
+      const s = current.value
+      const pos = pendingSwitchPos; pendingSwitchPos = 0
+      if(!wantPlaying || !s) return false
+      startPlay(s, { resumeAt: pos, silent: true, switching: true })
+      return true
+    }
     function buildUrlParams(s, opts){
       opts = opts || {}
       const p = { id:s.id||'', name:s.name, artists:s.artists||'', album:s.album||'', duration:s.duration||0, platform:s.platform||'wy', quality:quality.value }
@@ -713,6 +727,7 @@ const app = createApp({
       clearRetryTimer(); setBuffering(false)
       wantPlaying = false; playing.value = false
       resolvedQuality.value = '播放失败'
+      publishMedia(true)
       showToast((err && err.message) ? ('播放失败：' + err.message) : '播放失败')
       // 换源多次仍失败 → 自动切下一首（队列只有一首时不循环重播）
       if(playCfg.value.autoNextOnError && queue.value.length > 1){
@@ -740,11 +755,8 @@ const app = createApp({
       switchCount++
       const pos = resumeAt != null ? resumeAt : (lastPos || 0)
       setBuffering(true, '当前音源异常，正在切换音源（' + switchCount + '/' + MAX_SWITCH + '）…')
-      retryTimer = setTimeout(() => {
-        retryTimer = null
-        if(!wantPlaying || current.value !== s) return
-        startPlay(s, { resumeAt: pos, silent: true, switching: true })
-      }, 600)
+      pendingSwitchPos = pos
+      retryTimer = Date.now() + 600
     }
     async function startPlay(s, opts){
       opts = opts || {}
@@ -752,6 +764,7 @@ const app = createApp({
       clearRetryTimer()
       wantPlaying = true
       lastProgressAt = Date.now()
+      publishMedia(true)
       const resumeAt = opts.resumeAt != null ? opts.resumeAt : 0
       if(!opts.silent){ resolvedQuality.value = '正在解析音源…'; setBuffering(false) }
       if(opts.switching) setBuffering(true, '正在切换音源（' + switchCount + '/' + MAX_SWITCH + '）…')
@@ -857,18 +870,33 @@ const app = createApp({
       switchSourceForPlay(current.value, new Error(code === 4 ? '音频地址失效' : '音频加载失败'), lastPos)
     })
 
-    // 看门狗：播放中进度超过 8 秒不推进（缓冲卡死/断网）→ 换源并从原进度续播
-    setInterval(()=>{
-      if(!wantPlaying || !current.value || retryTimer) return
+    // 看门狗：播放中进度超过 8 秒不推进（缓冲卡死/断网/直链失效）→ 换源并从原进度续播
+    // 注意：不依赖 setTimeout 定时器链（安卓后台/熄屏会被 WebView 限流或冻结），
+    // 由下面的 setInterval + 安卓原生前台服务心跳（window.__xhTick）共同驱动。
+    let prevTickAt = Date.now()
+    function watchdogTick(){
+      const now = Date.now()
+      const gap = now - prevTickAt
+      prevTickAt = now
+      // 定时器被系统休眠/后台冻结后恢复：本次只校准时间，不误判为卡顿
+      if(gap > 5000){ lastProgressAt = now; return }
+      if(retryTimer){
+        if(now >= retryTimer) runPendingSwitch()
+        return
+      }
+      if(!wantPlaying || !current.value) return
       if(audio.paused || audio.ended) return
-      const idle = Date.now() - lastProgressAt
-      if(idle > 60000){ lastProgressAt = Date.now(); return } // 系统休眠唤醒，不误判
+      const idle = now - lastProgressAt
       if(idle > STALL_MS){
         switchSourceForPlay(current.value, new Error('缓冲超时'), lastPos)
       } else if(idle > 2500 && !buffering.value){
         setBuffering(true, '缓冲中…')
       }
-    }, 1500)
+    }
+    // 安卓端由原生插件（XingheMedia）在后台/熄屏时定时调用，保证卡顿后仍能自动换源续播
+    window.__xhTick = watchdogTick
+    setInterval(watchdogTick, 1500)
+    document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) watchdogTick() })
 
     // ---------- 歌词 ----------
     const lyrics = ref([]); const lyricLoading = ref(false); const lrcBox = ref(null)
