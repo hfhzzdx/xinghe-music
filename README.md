@@ -34,7 +34,7 @@
 
 **桌面端 exe 已内置代理服务**：Electron 主进程启动时自动拉起一个随机端口的本地代理，前端与 API 同源加载。用户双击 exe 即可，完全感知不到代理的存在——和落雪一样。
 
-> 你之前觉得「要启动代理」，是因为用的是 `启动星河音乐.bat` + 浏览器方式（那种方式确实要先起服务）。exe 版本不存在这个问题。
+
 
 ## 架构
 
@@ -84,7 +84,7 @@ npm run build:win       # 产物在 dist/，含安装包
 
 ## GitHub 仓库
 
-`https://github.com/hfhzzdx/xinghe-music`（token 已配置，含 repo/workflow 权限）
+`https://github.com/hfhzzdx/xinghe-music`
 
 ## 项目结构
 
