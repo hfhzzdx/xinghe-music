@@ -176,7 +176,8 @@ const app = createApp({
     const srcPrefs = ref(loadLS('srcPrefs', {}))
     const builtinSources = ref([
       { key: 'qq', name: 'QQ 音乐 · 官方直链', desc: 'QQ 官方接口解析，仅免费曲目可用；按歌曲 ID 精准对应原曲', enabled: srcPrefs.value.qq !== false },
-      { key: 'wy', name: '网易云音乐 · 直连 / 精确匹配', desc: '网易云免费曲目直连；其他列表按歌名 + 歌手 + 时长精确匹配原曲', enabled: srcPrefs.value.wy !== false }
+      { key: 'wy', name: '网易云音乐 · 直连 / 精确匹配', desc: '网易云免费曲目直连；其他列表按歌名 + 歌手 + 时长精确匹配原曲', enabled: srcPrefs.value.wy !== false },
+      { key: 'kw', name: '溯音酷我 · 全平台兜底', desc: '第三方接口按歌名 + 歌手 + 时长校验原曲，支持 FLAC / 320K / 128K', enabled: srcPrefs.value.kw !== false }
     ])
     function hasAnySourceEnabled(){
       return builtinSources.value.some(s => s.enabled) || customSources.value.some(s => s.enabled)

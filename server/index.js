@@ -11,6 +11,8 @@ const http = require('http')
 const fs = require('fs')
 const path = require('path')
 const vm = require('vm')
+const nodeCrypto = require('crypto')
+const nodeZlib = require('zlib')
 
 const PORT = Number(process.argv[2] || process.env.XINGHE_PORT || 8765)
 const HOST = process.env.XINGHE_HOST || '0.0.0.0'
@@ -751,19 +753,101 @@ async function suyin163(song, platform) {
   return { url: first.url, quality: '128k', source: '网易音乐' }
 }
 
-// ---------------- 自定义音源沙箱引擎 ----------------
-// 在 vm 沙箱中运行用户导入的落雪协议 JS，注入 globalThis.lx，捕获 request handler
-const sourceStore = new Map() // id -> {id, code, name, version, platforms, enabled, handler}
+// 溯音酷我：第三方接口按「歌名 歌手」搜索，严格校验歌名/歌手/时长，避免错配
+const SUYIN_KUWO_BR = { '128k': 7, '192k': 5, '320k': 3, flac: 1 }
+async function suyinKuwo(song, quality) {
+  const q = SUYIN_KUWO_BR[quality] ? quality : '128k'
+  const br = SUYIN_KUWO_BR[q]
+  const keys = []
+  if (song.name && song.artists) keys.push(song.name + ' ' + song.artists)
+  if (song.name) keys.push(song.name)
+  let last = null
+  for (const kw of keys) {
+    try {
+      const d = await fetchJson(`https://oiapi.net/api/Kuwo?msg=${encodeURIComponent(kw)}&n=1&br=${br}`, { mobile: true, timeout: 8000 })
+      let url = d && d.data && d.data.url
+      const ds = (d && d.data && d.data.song) || ''
+      const dArtist = (d && d.data && d.data.singer) || ''
+      if (!url && d && d.message) {
+        const um = String(d.message).match(/音乐链接[：:](\S+)/); if (um) url = um[1]
+      }
+      if (!url || !/^https?:\/\//i.test(url)) throw new Error('无链接')
+      if (ds && !titleMatch(ds, song.name)) throw new Error('歌曲不匹配')
+      if (ds && song.artists && dArtist && !artistMatch(song.artists, dArtist)) throw new Error('歌手不匹配')
+      if (song.duration > 0 && d && d.data && Number(d.data.time) > 0) {
+        const diff = Math.abs(Number(d.data.time) - Number(song.duration))
+        if (diff > 15) throw new Error('时长不匹配')
+      }
+      return { url, quality: q, source: '溯音酷我' }
+    } catch (e) { last = e }
+  }
+  throw last || new Error('溯音酷我失败')
+}
 
-function loadSourceCode(id, code, label) {
+// ---------------- 自定义音源沙箱引擎 ----------------
+// 在 vm 沙箱中运行落雪（LX）协议 JS：注入 globalThis.lx（含 utils/currentScriptInfo 等常用能力）并捕获 request handler
+const sourceStore = new Map() // id -> {id, code, name, version, platforms, enabled, handler}
+const BUNDLED_SRC_DIR = path.join(__dirname, '..', 'web', 'sources')
+const BUNDLED_SOURCES = [
+  { id: 'builtin_doubao', file: 'doubao.js', label: '豆包聚合音源' }
+]
+
+// 从脚本头部注释读取 @name / @version（部分脚本 inited 不上报 name/version）
+function headerMeta(code) {
+  const head = String(code || '').slice(0, 2000)
+  const pick = (k) => { const m = head.match(new RegExp('@' + k + '\\s+([^\\r\\n*]+)')); return m ? m[1].trim() : '' }
+  return { name: pick('name'), version: pick('version') }
+}
+
+function headersToObject(h) {
+  const o = {}
+  try { h.forEach((v, k) => { o[String(k).toLowerCase()] = v }) } catch (e) {}
+  return o
+}
+
+function loadSourceCode(id, code, label, builtin) {
   const handlers = {}
   let inited = null
+  const lxUtils = {
+    buffer: {
+      from: (s, enc) => Buffer.isBuffer(s) ? s : Buffer.from(String(s), enc || 'utf8'),
+      bufToString: (b, enc) => Buffer.isBuffer(b) ? b.toString(enc || 'utf8') : Buffer.from(String(b)).toString(enc || 'utf8')
+    },
+    crypto: {
+      md5: (s) => nodeCrypto.createHash('md5').update(String(s)).digest('hex'),
+      sha1: (s) => nodeCrypto.createHash('sha1').update(String(s)).digest('hex'),
+      randomBytes: (n) => nodeCrypto.randomBytes(Number(n) || 16).toString('hex'),
+      aesEncrypt: (buf, mode, key, iv) => {
+        const b = Buffer.isBuffer(buf) ? buf : Buffer.from(String(buf), 'utf8')
+        const k = Buffer.isBuffer(key) ? key : Buffer.from(String(key))
+        const ecb = String(mode || '').toLowerCase() === 'ecb'
+        const c = nodeCrypto.createCipheriv('aes-' + (k.length * 8) + '-' + (ecb ? 'ecb' : 'cbc'), k, ecb ? null : (Buffer.isBuffer(iv) ? iv : Buffer.from(String(iv || ''))))
+        c.setAutoPadding(true)
+        return Buffer.concat([c.update(b), c.final()])
+      },
+      aesDecrypt: (buf, mode, key, iv) => {
+        const b = Buffer.isBuffer(buf) ? buf : Buffer.from(String(buf), 'binary')
+        const k = Buffer.isBuffer(key) ? key : Buffer.from(String(key))
+        const ecb = String(mode || '').toLowerCase() === 'ecb'
+        const d = nodeCrypto.createDecipheriv('aes-' + (k.length * 8) + '-' + (ecb ? 'ecb' : 'cbc'), k, ecb ? null : (Buffer.isBuffer(iv) ? iv : Buffer.from(String(iv || ''))))
+        d.setAutoPadding(true)
+        return Buffer.concat([d.update(b), d.final()])
+      }
+    },
+    zlib: {
+      inflate: (buf) => new Promise((res, rej) => nodeZlib.inflate(Buffer.isBuffer(buf) ? buf : Buffer.from(buf), (e, r) => e ? rej(e) : res(r))),
+      deflate: (buf) => new Promise((res, rej) => nodeZlib.deflate(Buffer.isBuffer(buf) ? buf : Buffer.from(buf), (e, r) => e ? rej(e) : res(r)))
+    }
+  }
   const sandbox = {
-    console: { log: (...a) => {}, warn: (...a) => {}, error: (...a) => {} },
-    setTimeout, clearTimeout, setInterval, clearInterval,
-    URL, encodeURIComponent, decodeURIComponent, encodeURI, decodeURI,
-    JSON, Math, Date, RegExp, Promise, Buffer, String, Number, Boolean, Array, Object, Error, parseInt, parseFloat, isNaN,
-   AbortController, fetch
+    console: { log: () => {}, warn: () => {}, error: () => {}, info: () => {}, debug: () => {} },
+    setTimeout, clearTimeout, setInterval, clearInterval, setImmediate, queueMicrotask,
+    URL, URLSearchParams, encodeURIComponent, decodeURIComponent, encodeURI, decodeURI,
+    JSON, Math, Date, RegExp, Promise, Buffer, String, Number, Boolean, Array, Object, Error, TypeError, parseInt, parseFloat, isNaN, isFinite,
+    AbortController, fetch, TextEncoder, TextDecoder,
+    btoa: (s) => Buffer.from(String(s), 'binary').toString('base64'),
+    atob: (s) => Buffer.from(String(s), 'base64').toString('binary'),
+    crypto: globalThis.crypto
   }
   sandbox.globalThis = sandbox
   sandbox.lx = {
@@ -774,21 +858,25 @@ function loadSourceCode(id, code, label) {
       fetchText(url, {
         method: o.method || (o.body ? 'POST' : 'GET'),
         headers: o.headers || {},
-        body: typeof o.body === 'string' ? o.body : (o.body ? JSON.stringify(o.body) : undefined),
-        timeout: o.timeout || 10000
-      }).then(r => cb(null, { statusCode: r.status, headers: r.headers, body: r.text() }))
+        body: typeof o.body === 'string' ? o.body : (o.body != null ? JSON.stringify(o.body) : undefined),
+        timeout: o.timeout || 10000,
+        mobile: !!o.mobile
+      }).then(r => cb(null, { statusCode: r.status, headers: headersToObject(r.headers), body: r.text(), url: r.url || url }))
         .catch(e => cb(e))
     },
     on(ev, fn) { (handlers[ev] = handlers[ev] || []).push(fn) },
     send(ev, payload) { if (ev === 'inited') inited = payload },
-    utils: {}, env: {}, version: '1.0.0'
+    utils: lxUtils, env: 'desktop', version: '2.0.0',
+    // 部分脚本会校验脚本原文完整性（如墨澜聚合），把原文喂给它
+    currentScriptInfo: { name: label || '', rawScript: code }
   }
   vm.createContext(sandbox)
-  vm.runInContext(code, sandbox, { timeout: 5000 })
+  vm.runInContext(code, sandbox, { timeout: 8000 })
+  const meta = headerMeta(code)
   const rec = {
-    id, code, label: label || id,
-    name: (inited && inited.name) || label || id,
-    version: (inited && inited.version) || '',
+    id, code, label: label || id, builtin: !!builtin,
+    name: (inited && inited.name) || meta.name || label || id,
+    version: (inited && inited.version) || meta.version || '',
     platforms: (inited && inited.sources && Object.keys(inited.sources)) || [],
     handler: (handlers.request || [])[0] || null
   }
@@ -797,45 +885,74 @@ function loadSourceCode(id, code, label) {
 }
 
 function loadPersistedSources() {
+  const savedEnabled = {}
   try {
-    if (!fs.existsSync(SOURCES_FILE)) return
-    const arr = JSON.parse(fs.readFileSync(SOURCES_FILE, 'utf8'))
-    arr.forEach(s => {
-      try { const r = loadSourceCode(s.id, s.code, s.label); r.enabled = s.enabled !== false }
-      catch (e) { console.error('加载自定义源失败', s.id, e.message) }
-    })
-    console.log('已加载自定义音源', sourceStore.size, '个')
+    if (fs.existsSync(SOURCES_FILE)) {
+      const arr = JSON.parse(fs.readFileSync(SOURCES_FILE, 'utf8'))
+      arr.forEach(s => {
+        if (s.builtin) { savedEnabled[s.id] = s.enabled !== false; return }
+        try { const r = loadSourceCode(s.id, s.code, s.label); r.enabled = s.enabled !== false }
+        catch (e) { console.error('加载自定义源失败', s.id, e.message) }
+      })
+    }
   } catch (e) { console.error('读取自定义源配置失败', e.message) }
+  // 内置随包音源（脚本位于 web/sources/，桌面/安卓共用）
+  for (const b of BUNDLED_SOURCES) {
+    try {
+      const f = path.join(BUNDLED_SRC_DIR, b.file)
+      if (!fs.existsSync(f)) continue
+      const r = loadSourceCode(b.id, fs.readFileSync(f, 'utf8'), b.label, true)
+      r.enabled = savedEnabled[b.id] !== false
+    } catch (e) { console.error('加载内置音源失败', b.id, e.message) }
+  }
+  console.log('已加载自定义音源', sourceStore.size, '个')
 }
 function persistSources() {
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true })
-    const arr = [...sourceStore.values()].map(s => ({ id: s.id, code: s.code, label: s.label, enabled: s.enabled !== false }))
+    const arr = [...sourceStore.values()].map(s => s.builtin
+      ? { id: s.id, builtin: true, enabled: s.enabled !== false }
+      : { id: s.id, code: s.code, label: s.label, enabled: s.enabled !== false })
     fs.writeFileSync(SOURCES_FILE, JSON.stringify(arr))
   } catch (e) { console.error('保存自定义源失败', e.message) }
 }
 
+// 平台标识 → 落雪音源平台（QQ 在落雪协议里是 tx；汽水/喜马拉雅无对应平台，置空 id 让脚本按歌名+歌手检索）
+const LX_PLATFORM = { qq: 'tx', tx: 'tx', wy: 'wy', kw: 'kw', kg: 'kg', mg: 'mg' }
+function buildLxRequest(song, quality, platform) {
+  const raw = String(platform || 'wy').toLowerCase()
+  const p = LX_PLATFORM[raw] || 'wy'
+  const keepId = !!LX_PLATFORM[raw]
+  const id = keepId ? String(song.id || '') : ''
+  const dur = Number(song.duration) || 0
+  const mi = {
+    id, songmid: id, songId: id,
+    name: song.name || '', singer: song.artists || '', artists: song.artists || '',
+    albumName: song.album || '', album: song.album || '',
+    interval: dur, duration: dur, source: p
+  }
+  return { action: 'musicUrl', source: p, info: { type: quality, musicInfo: mi } }
+}
+
 async function callCustomSources(song, quality, platform, exclude, use) {
-  const results = []
+  const tasks = []
   for (const s of sourceStore.values()) {
     if (s.enabled === false || !s.handler) continue
     // use 为已启用的音源集合（元素形如 qq / wy / custom:<id>）；未传则不限制
     if (use && !use.has('custom:' + s.id)) continue
     if (exclude && exclude.has('自定义源·' + s.name)) continue
-    const info = { musicInfo: { id: song.id, name: song.name, artists: song.artists, album: song.album, duration: song.duration }, type: quality }
-    results.push(
-      Promise.race([
-        Promise.resolve(s.handler({ action: 'musicUrl', source: platform, info })).then(v => ({ v, name: s.name })).catch(() => null),
-        new Promise(r => setTimeout(() => r(null), 12000))
-      ])
-    )
+    const req = buildLxRequest(song, quality, platform)
+    const task = Promise.resolve()
+      .then(() => s.handler(req))
+      .then(v => {
+        const url = typeof v === 'string' ? v : (v && (v.url || v.data && v.data.url))
+        if (!url || !/^https?:\/\//i.test(String(url))) throw new Error('无有效链接')
+        return { url: String(url), quality, source: '自定义源·' + s.name }
+      })
+    tasks.push(Promise.race([task, new Promise((_, rej) => setTimeout(() => rej(new Error('超时')), 12000))]))
   }
-  if (!results.length) return null
-  const settled = await Promise.all(results)
-  for (const r of settled) {
-    if (r && /^https?:\/\//i.test(String(r.v))) return { url: String(r.v), quality, source: '自定义源·' + r.name }
-  }
-  return null
+  if (!tasks.length) return null
+  try { return await Promise.any(tasks) } catch (e) { return null }
 }
 
 // 统一解析：按已启用音源（use）选择内置源 + 自定义源
@@ -857,6 +974,7 @@ async function resolveUrl(song, quality, platform, forceRefresh, excludeList, us
   const isQQ = platform === 'qq' || (!/^\d+$/.test(String(song.id || '')) && /^[0-9A-Za-z]{10,}$/.test(String(song.id || '')))
   if ((!use || use.has('qq')) && isQQ) chain.push(() => qqOfficial(song))
   if (!use || use.has('wy')) chain.push(() => suyin163(song, platform))
+  if (!use || use.has('kw')) chain.push(() => suyinKuwo(song, q))
   for (const fn of chain) {
     try {
       const r = await fn()
@@ -874,6 +992,7 @@ async function resolveUrl(song, quality, platform, forceRefresh, excludeList, us
     const names = []
     if (use.has('qq') && (platform === 'qq' || isQQ)) names.push('QQ官方')
     if (use.has('wy')) names.push('网易音乐')
+    if (use.has('kw')) names.push('溯音酷我')
     if ([...use].some(x => x.startsWith('custom:'))) names.push('自定义音源')
     throw new Error('已启用的音源（' + (names.join(' / ') || '无') + '）均无法解析该歌曲')
   }
@@ -888,7 +1007,7 @@ const server = http.createServer(async (req, res) => {
   const q = u.searchParams
 
   try {
-    if (p === '/api/health') return ok(res, { status: 'ok', version: '3.0.0', time: Date.now(), customSources: sourceStore.size })
+    if (p === '/api/health') return ok(res, { status: 'ok', version: '3.1.0', time: Date.now(), customSources: sourceStore.size })
 
     if (p === '/api/share') return ok(res, await parseShare(q.get('url') || q.get('text')))
 
@@ -941,7 +1060,7 @@ const server = http.createServer(async (req, res) => {
       return ok(res, { code: r.status, url: r.url, text: r.text() })
     }
     if (p === '/api/source/list') {
-      return ok(res, [...sourceStore.values()].map(s => ({ id: s.id, name: s.name, version: s.version, platforms: s.platforms, enabled: s.enabled !== false })))
+      return ok(res, [...sourceStore.values()].map(s => ({ id: s.id, name: s.name, version: s.version, platforms: s.platforms, builtin: !!s.builtin, enabled: s.enabled !== false })))
     }
     if (p === '/api/source/register' && req.method === 'POST') {
       const chunks = []; for await (const c of req) chunks.push(c)
@@ -950,6 +1069,10 @@ const server = http.createServer(async (req, res) => {
       const id = String(body.id || ('custom_' + Date.now()))
       const rec = loadSourceCode(id, body.code, body.label || body.name || id)
       rec.enabled = body.enabled !== false
+      // 同名音源重复导入时替换旧记录，避免列表里堆叠重复项
+      for (const [k, v] of [...sourceStore.entries()]) {
+        if (k !== rec.id && !v.builtin && v.name === rec.name) sourceStore.delete(k)
+      }
       persistSources()
       return ok(res, { id: rec.id, name: rec.name, version: rec.version, platforms: rec.platforms, enabled: rec.enabled })
     }
@@ -965,6 +1088,8 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/source/remove' && req.method === 'POST') {
       const chunks = []; for await (const c of req) chunks.push(c)
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+      const rec = sourceStore.get(String(body.id))
+      if (rec && rec.builtin) throw new Error('内置音源不可删除，可关闭启用')
       sourceStore.delete(String(body.id)); persistSources()
       return ok(res, { removed: true })
     }

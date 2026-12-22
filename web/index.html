@@ -300,20 +300,20 @@
                 <label class="switch"><input type="checkbox" v-model="s.enabled" @change="onBuiltinSourceChange(s, $event)"><span class="slider"></span></label>
               </div>
             </div>
-            <div class="set-subtitle">已导入的自定义音源（{{ customSources.length }}）</div>
+            <div class="set-subtitle">扩展音源（{{ customSources.length }}）</div>
             <div class="source-list">
               <div class="source-card" v-for="s in customSources" :key="s.id" :class="{off:!s.enabled}">
                 <span class="source-dot" :style="{background:s.enabled?'var(--green)':'#bbb'}"></span>
                 <div class="src-info">
-                  <div class="source-name">{{ s.name }} <span class="src-ver" v-if="s.version">v{{ s.version }}</span></div>
-                  <div class="source-desc">{{ (s.platforms||[]).join(' / ') || '未上报平台' }} · {{ s.id }}</div>
+                  <div class="source-name">{{ s.name }} <span class="src-ver" v-if="s.version">v{{ s.version }}</span> <span class="src-ver" v-if="s.builtin">内置</span></div>
+                  <div class="source-desc">{{ (s.platforms||[]).join(' / ') || '未上报平台' }} · {{ s.builtin ? '随应用内置，无需导入' : s.id }}</div>
                 </div>
                 <label class="switch"><input type="checkbox" v-model="s.enabled" @change="toggleSource(s, $event)"><span class="slider"></span></label>
-                <button class="mini-btn danger" @click="removeSource(s)">删除</button>
+                <button class="mini-btn danger" v-if="!s.builtin" @click="removeSource(s)">删除</button>
               </div>
               <div v-if="!customSources.length" class="empty-small">还没有导入自定义音源</div>
             </div>
-            <div class="set-subtitle">导入自定义音源</div>
+            <div class="set-subtitle">导入音源脚本（落雪协议）</div>
             <div class="import-source-box">
               <div class="src-import-row">
                 <input v-model="sourceUrl" class="set-input inline" placeholder="在线音源 URL（raw js 地址）">
@@ -388,7 +388,7 @@
             <div class="about-card">
               <div class="about-logo">✦</div>
               <div class="about-name">星河音乐 Xinghe Music</div>
-              <div class="about-ver">v3.0.0 · 跨平台音乐客户端</div>
+              <div class="about-ver">v3.1.0 · 跨平台音乐客户端</div>
               <p>支持多平台列表导入与搜索、可配置音源（多选）、播放断线自动换源续播、自定义音源、本地收藏/历史/下载。参考落雪音乐客户端架构设计。</p>
               <p class="about-tip">仅供个人学习研究，请尊重音乐版权，支持正版。</p>
             </div>
