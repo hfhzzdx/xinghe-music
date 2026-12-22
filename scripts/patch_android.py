@@ -66,6 +66,24 @@ android {
 else:
     print('签名配置已存在，跳过')
 
+
+# ---- 星河音乐: 版本号与 package.json 保持一致（Capacitor 默认只有 1.0）----
+import json as _json
+
+_pkg_path = os.path.join(ROOT, '..', 'package.json')
+if os.path.exists(_pkg_path):
+    _pkg_ver = _json.load(open(_pkg_path, encoding='utf-8')).get('version', '2.4.0')
+    _nums = [int(x) for x in re.findall(r'\d+', _pkg_ver)[:3]]
+    while len(_nums) < 3:
+        _nums.append(0)
+    _vcode = _nums[0] * 10000 + _nums[1] * 100 + _nums[2]
+    if 'versionName' in s:
+        s = re.sub(r'versionName\s+"[^"]*"', 'versionName "%s"' % _pkg_ver, s)
+        s = re.sub(r'versionCode\s+\d+', 'versionCode %d' % _vcode, s)
+    else:
+        s = s.replace('defaultConfig {', 'defaultConfig {\n            versionName "%s"\n            versionCode %d' % (_pkg_ver, _vcode), 1)
+    print('版本号设置为 %s (versionCode %d)' % (_pkg_ver, _vcode))
+
 open(p, 'w', encoding='utf-8').write(s)
 
 # ---------------------------------------------------------------- 2. AndroidManifest
