@@ -273,19 +273,35 @@ const app = createApp({
     function switchSource(k){curSource.value=k;if(keyword.value.trim())doSearch()}
     function pickCat(c){hallCat.value=c;showCats=false;loadPlaylists()}
 
-    // ---------- 搜索 ----------
+    // ---------- 搜索（输入即自动搜索，清空即回到初始状态） ----------
+    let searchSeq = 0, searchTimer = null
     async function doSearch(){
-      const kw=keyword.value.trim(); if(!kw) return
-      if(/https?:\/\//i.test(kw)){shareUrl.value=kw;return importShare()}
-      tab.value='search'
-      lastKeyword.value=kw; searched.value=true; searching.value=true; searchResults.value=[]
+      clearTimeout(searchTimer)
+      const kw = keyword.value.trim()
+      if(!kw){
+        searchSeq++
+        lastKeyword.value=''; searched.value=false; searching.value=false; searchResults.value=[]
+        return
+      }
+      if(tab.value!=='search') tab.value='search'
+      const seq = ++searchSeq
+      lastKeyword.value=kw; searched.value=true; searching.value=true
       try{
         const src = ['kw','kw2'].includes(curSource.value) ? 'kw' : 'wy'
         const d=await api('/api/search',{q:kw,limit:30,source:src})
+        if(seq!==searchSeq) return
         if(d.code===0){searchResults.value=d.data.songs;serverOk.value=true}
         else showToast(d.message||'搜索失败')
-      }catch(e){showToast('连接服务失败');serverOk.value=false}
-      finally{searching.value=false}
+      }catch(e){
+        if(seq===searchSeq){showToast('连接服务失败');serverOk.value=false}
+      }
+      finally{ if(seq===searchSeq) searching.value=false }
+    }
+    function onKeywordInput(e){
+      const kw = String((e && e.target ? e.target.value : keyword.value) || '').trim()
+      clearTimeout(searchTimer)
+      if(!kw){ doSearch(); return }
+      searchTimer = setTimeout(()=>{ if(tab.value==='search') doSearch() }, 420)
     }
 
     // ---------- 歌单导入 ----------
@@ -636,7 +652,7 @@ const app = createApp({
       modeIconName, modeLabel, detailPlaylist,
       lyrics, lyricLoading, lyricIndex, lrcBox, setLrcEl, seekLyric,
       apiBase, proxyImg, checkServer, saveSettings, saveAllCfg, setTheme, notifyDesktop, switchSource,
-      doSearch, importShare, importShareModal, saveDetailPlaylist, loadSaved, delSaved, loadPlaylists, openPlaylist, loadRanks, openRank,
+      doSearch, onKeywordInput, importShare, importShareModal, saveDetailPlaylist, loadSaved, delSaved, loadPlaylists, openPlaylist, loadRanks, openRank,
       isFav, toggleFav, downloadSong, playSong, togglePlay, next, prev, cycleMode, onSeek, onSeekClick, applyVolume,
       fmtTime, fmtCount
     }

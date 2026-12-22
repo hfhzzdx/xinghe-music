@@ -44,13 +44,13 @@
   <!-- ============ 右侧主区 ============ -->
   <div class="workspace">
 
-    <header class="topbar">
+    <header class="topbar" v-if="tab==='search'">
       <div class="drag-region"></div>
       <div class="search-wrap">
-        <input v-model="keyword" @keyup.enter="doSearch" class="search-input" placeholder="搜索歌曲 / 粘贴歌单分享链接…" type="search">
+        <input v-model="keyword" @input="onKeywordInput" @keyup.enter="doSearch" class="search-input" placeholder="搜索歌曲 / 歌手 / 专辑…" type="search">
         <span class="search-ico" @click="doSearch">⌕</span>
       </div>
-      <div class="top-right" v-if="tab==='search'">
+      <div class="top-right">
         <div class="seg">
           <span :class="{on:searchView==='song'}" @click="searchView='song'">歌曲</span>
           <span :class="{on:searchView==='playlist'}" @click="searchView='playlist'">歌单</span>
@@ -69,16 +69,16 @@
         <div v-if="!searched" class="center-hint">
           <div class="hint-emoji">搜我所想～～ 😊</div>
           <div class="import-box">
-            <input v-model="shareUrl" @keyup.enter="importShare" class="import-input" placeholder="粘贴网易/QQ/汽水/喜马拉雅 歌单分享链接…" type="text">
-            <button class="btn-green" @click="importShare" :disabled="importing">{{ importing?'导入中…':'导入歌单' }}</button>
+            <input v-model="keyword" @input="onKeywordInput" @keyup.enter="doSearch" class="import-input" placeholder="输入歌曲名 / 歌手名，输入即搜…" type="search">
+            <button class="btn-green" @click="doSearch">搜索</button>
           </div>
-          <p class="hint-sub">支持：网易云音乐 · QQ音乐 · 汽水音乐 · 喜马拉雅</p>
-          <p class="hint-sub" v-if="importMsg" :class="{err:importErr}">{{ importMsg }}</p>
+          <p class="hint-sub">支持网易云音乐 · 酷我音乐双音源，输入关键词自动搜索</p>
+          <p class="hint-sub">歌单导入请前往「音乐馆 → 打开歌单」</p>
         </div>
         <div v-else>
           <div class="result-bar">
             <span class="result-title">“{{ lastKeyword }}” 的搜索结果</span>
-            <span class="result-count" v-if="searchView==='song'">{{ searchResults.length }} 首</span>
+            <span class="result-count" v-if="searchView==='song'">{{ searching ? '搜索中…' : searchResults.length + ' 首' }}</span>
           </div>
           <song-table v-if="searchView==='song'"
             :songs="searchResults" :current="current" :favorites="favorites"
@@ -365,7 +365,7 @@
             <div class="about-card">
               <div class="about-logo">✦</div>
               <div class="about-name">星河音乐 Xinghe Music</div>
-              <div class="about-ver">v2.1.0 · 跨平台音乐客户端</div>
+              <div class="about-ver">v2.1.1 · 跨平台音乐客户端</div>
               <p>支持网易云 / QQ / 汽水 / 喜马拉雅 歌单导入、多音源播放链接解析、自定义音源、本地收藏/历史/下载。参考落雪音乐客户端架构设计。</p>
               <p class="about-tip">仅供个人学习研究，请尊重音乐版权，支持正版。</p>
             </div>
