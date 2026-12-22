@@ -3,8 +3,9 @@
  * 启动时自动拉起内置代理服务（子进程），随机端口，加载前端。
  */
 'use strict'
-const { app, BrowserWindow, ipcMain, dialog, Tray, Menu } = require('electron')
+const { app, BrowserWindow, ipcMain, dialog, Tray, Menu, shell } = require('electron')
 const path = require('path')
+const fs = require('fs')
 const { spawn } = require('child_process')
 const net = require('net')
 let tray = null
@@ -71,11 +72,15 @@ async function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1100, height: 760, minWidth: 360, minHeight: 560,
     title: '星河音乐',
+    autoHideMenuBar: true, // 隐藏默认菜单栏（File/Edit/View/Window/Help）
     webPreferences: {
       nodeIntegration: false, contextIsolation: true, webSecurity: false,
       preload: path.join(__dirname, 'preload.js')
     }
   })
+  // 彻底移除应用菜单栏（落雪无此栏）
+  Menu.setApplicationMenu(null)
+  mainWindow.setMenuBarVisibility(false)
   // 同源加载：前端与 API 同一端口，无需 CORS 配置
   mainWindow.loadURL(`http://127.0.0.1:${port}/`)
   // 关闭窗口时最小化到托盘（可配置），否则退出
@@ -128,6 +133,73 @@ ipcMain.on('set-pref', (e, pref) => {
     try { cur = JSON.parse(fs.readFileSync(p, 'utf8')) } catch (er) {}
     fs.writeFileSync(p, JSON.stringify({ ...cur, ...pref }))
   } catch (er) { console.log('保存偏好失败', er.message) }
+})
+
+// ---------- 下载目录与文件保存 ----------
+function prefPath() { return path.join(app.getPath('userData'), 'pref.json') }
+function readPref() { try { return JSON.parse(fs.readFileSync(prefPath(), 'utf8')) } catch (e) { return {} } }
+function writePref(p) { try { fs.mkdirSync(path.dirname(prefPath()), { recursive: true }); fs.writeFileSync(prefPath(), JSON.stringify({ ...readPref(), ...p })) } catch (e) {} }
+function defaultDownloadDir() { return path.join(app.getPath('downloads'), '星河音乐') }
+
+function safeName(n) { return String(n || '未命名').replace(/[\\/:*?"<>|]/g, '_').slice(0, 120) }
+
+// 选择下载目录
+ipcMain.handle('choose-download-dir', async () => {
+  const r = await dialog.showOpenDialog(mainWindow, {
+    title: '选择下载目录', properties: ['openDirectory', 'createDirectory']
+  })
+  if (r.canceled || !r.filePaths.length) return null
+  const dir = r.filePaths[0]
+  writePref({ downloadDir: dir })
+  return dir
+})
+ipcMain.handle('get-download-dir', async () => readPref().downloadDir || defaultDownloadDir())
+ipcMain.handle('set-download-dir', async (e, dir) => { if (dir) writePref({ downloadDir: dir }); return dir })
+ipcMain.handle('open-download-dir', async () => {
+  const dir = readPref().downloadDir || defaultDownloadDir()
+  try { fs.mkdirSync(dir, { recursive: true }) } catch (e) {}
+  return shell.openPath(dir)
+})
+
+// 真实下载：主进程 fetch 音频直链并写入指定目录（不经过浏览器另存）
+ipcMain.handle('save-download', async (e, task) => {
+  const { url, name, artists, quality } = task || {}
+  if (!url || !/^https?:\/\//i.test(url)) throw new Error('无效下载链接')
+  const dir = readPref().downloadDir || defaultDownloadDir()
+  fs.mkdirSync(dir, { recursive: true })
+  const ext = /flac/i.test(quality || '') ? '.flac' : '.mp3'
+  const base = safeName(artists ? artists + ' - ' + name : name) + ext
+  let file = path.join(dir, base)
+  let i = 1
+  while (fs.existsSync(file)) { file = path.join(dir, safeName(base.replace(/\.[^.]+$/, '')) + ' (' + (i++) + ')' + ext) }
+  try {
+    const fetchBuf = async (u) => {
+      const ctrl = new AbortController()
+      const timer = setTimeout(() => ctrl.abort(), 120000)
+      const res = await fetch(u, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: ctrl.signal })
+      clearTimeout(timer)
+      if (!res.ok) throw new Error('HTTP ' + res.status)
+      return Buffer.from(await res.arrayBuffer())
+    }
+    let buf
+    try { buf = await fetchBuf(url) }
+    catch (e) {
+      // 直链过期 → 请求后端强制刷新重解析
+      const base = `http://127.0.0.1:${serverPort}`
+      const u = new URL(base + '/api/url')
+      u.searchParams.set('id', task.id || ''); u.searchParams.set('name', name)
+      u.searchParams.set('artists', artists || ''); u.searchParams.set('quality', quality || '')
+      u.searchParams.set('platform', task.platform || 'wy'); u.searchParams.set('refresh', '1')
+      const fresh = await fetch(u.toString()).then(r => r.json())
+      if (fresh.code !== 0 || !fresh.data.url) throw new Error('直链过期且刷新失败')
+      buf = await fetchBuf(fresh.data.url)
+    }
+    if (buf.length < 1024) throw new Error('下载内容过小')
+    fs.writeFileSync(file, buf)
+    return { ok: true, path: file, size: buf.length }
+  } catch (err) {
+    return { ok: false, error: err.message }
+  }
 })
 
 app.whenReady().then(() => {

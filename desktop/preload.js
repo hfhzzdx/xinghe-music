@@ -3,5 +3,10 @@ const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('desktopAPI', {
   isElectron: true,
-  setPref: (pref) => ipcRenderer.send('set-pref', pref)
+  setPref: (pref) => ipcRenderer.send('set-pref', pref),
+  chooseDownloadDir: () => ipcRenderer.invoke('choose-download-dir'),
+  getDownloadDir: () => ipcRenderer.invoke('get-download-dir'),
+  setDownloadDir: (dir) => ipcRenderer.invoke('set-download-dir', dir),
+  openDownloadDir: () => ipcRenderer.invoke('open-download-dir'),
+  saveDownload: (task) => ipcRenderer.invoke('save-download', task)
 })
