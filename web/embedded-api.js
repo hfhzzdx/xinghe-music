@@ -7,7 +7,7 @@
 (function (global) {
   'use strict'
 
-  const VERSION = '2.4.3'
+  const VERSION = '2.4.4'
   const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'
   const UA_MOBILE = 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36'
 
@@ -184,7 +184,7 @@
   }
   function mapWySong(t) {
     return {
-      id: String(t.id), name: t.name,
+      id: String(t.id), name: t.name, platform: 'wy',
       artists: (t.artists || []).map(a => a.name).join('/'),
       album: (t.album || {}).name || '',
       duration: Math.floor((t.duration || 0) / 1000),
@@ -346,72 +346,13 @@
   }
 
   // ---------------- 酷我搜索 ----------------
-  async function kwSearch(keyword, limit) {
-    limit = Math.min(Number(limit) || 20, 30)
-    const d = await fetchJson(`https://oiapi.net/api/Kuwo?msg=${encodeURIComponent(keyword)}&n=${Math.min(limit + 8, 30)}&br=7`, { mobile: true, timeout: 10000 })
-    const data = d.data || {}
-    const raw = []
-    // 新格式：data.items[]（n>1 时）；旧格式：data 为单曲
-    if (Array.isArray(data.items)) raw.push(...data.items)
-    if (data.song) raw.unshift(data)
-    const msg = String(d.message || '')
-    // 兜底：从 message 文本列表解析（"1. 歌名    ——    歌手" 或 "歌名：xx\n歌手：xx"）
-    const reA = /^\s*\d+[\.、]\s*(.+?)\s*[—\-–]{2,}\s*(.+?)\s*$/gm
-    let m
-    while ((m = reA.exec(msg))) raw.push({ song: m[1].trim(), singer: m[2].trim() })
-    const reB = /歌名：([^\n]+)\n歌手：([^\n]+)/g
-    while ((m = reB.exec(msg))) raw.push({ song: m[1].trim(), singer: m[2].trim() })
-    const songs = []
-    for (const it of raw) {
-      const name = String(it.song || it.name || '').trim()
-      if (!name) continue
-      if (songs.some(s => s.name === name && s.artists === (it.singer || it.artist || ''))) continue
-      songs.push({
-        id: String(it.rid || ''),
-        name,
-        artists: String(it.singer || it.artist || ''),
-        album: String(it.album || ''),
-        duration: Number(it.time || it.duration) || 0,
-        pic: String(it.picture || it.pic || ''),
-        platform: 'kw'
-      })
-      if (songs.length >= 40) break
-    }
-    return { platform: 'kw', keyword, songs: songs.filter(s => !isJunkSong(s)).slice(0, limit) }
-  }
-
-  // 聚合搜索：网易云 + 酷我同时搜，按名次交替合并并去重（优先保留网易结果）
+  // 聚合搜索：仅使用内置网易源（已停用其他音源，避免错配）
   async function allSearch(keyword, limit) {
-    limit = Math.min(Number(limit) || 30, 40)
-    const [wyRes, kwRes] = await Promise.allSettled([
-      wySearch(keyword, limit),
-      kwSearch(keyword, Math.min(limit, 30))
-    ])
-    const lists = []
-    const errs = []
-    if (wyRes.status === 'fulfilled' && wyRes.value && wyRes.value.songs) lists.push(wyRes.value.songs)
-    else if (wyRes.status === 'rejected') errs.push(wyRes.reason)
-    if (kwRes.status === 'fulfilled' && kwRes.value && kwRes.value.songs) lists.push(kwRes.value.songs)
-    else if (kwRes.status === 'rejected') errs.push(kwRes.reason)
-    if (!lists.length) throw (errs[0] || new Error('搜索失败'))
-    const seen = new Set()
-    const songs = []
-    const maxLen = Math.max(...lists.map(l => l.length))
-    for (let i = 0; i < maxLen && songs.length < limit; i++) {
-      for (const l of lists) {
-        const s = l[i]
-        if (!s || !s.name) continue
-        const key = normKw(s.name) + '|' + normKw(s.artists)
-        if (seen.has(key)) continue
-        seen.add(key)
-        songs.push(Object.assign({ platform: 'wy' }, s))
-        if (songs.length >= limit) break
-      }
-    }
-    return { platform: 'all', keyword, songs }
+    const r = await wySearch(keyword, limit)
+    return { platform: 'all', keyword, songs: (r.songs || []).map(s => Object.assign({ platform: 'wy' }, s)) }
   }
 
-  // ---------------- QQ / 喜马拉雅 / 汽水 歌单 ----------------
+// ---------------- QQ / 喜马拉雅 / 汽水 歌单 ----------------
   // QQ 音乐歌单：musicu.fcg（uniform_get_Dissinfo），兼容新版分享页 i2.y.qq.com / y.qq.com/n/ryqq_v2
   async function qqPlaylist(id) {
     const endpoint = 'https://u.y.qq.com/cgi-bin/musicu.fcg'
@@ -616,96 +557,76 @@
   }
 
   // ---------------- 播放链接解析（内置源） ----------------
-  const KUWO_BR = { '128k': 7, '192k': 5, '320k': 3, flac: 1 }
   const cache = new Map()
   const CACHE_TTL = 6 * 3600e3
   function cacheGet(k) { const e = cache.get(k); if (!e) return null; if (Date.now() - e.t > CACHE_TTL) { cache.delete(k); return null } return e.v }
   function cacheSet(k, v) { cache.set(k, { v, t: Date.now() }); if (cache.size > 800) cache.delete(cache.keys().next().value) }
 
-  async function suyinKuwo(song, quality) {
-    const q = ['flac', '320k', '128k'].indexOf(quality) >= 0 ? quality : '128k'
-    const br = KUWO_BR[q] || 7
-    const keys = []
-    if (song.name && song.artists) keys.push(song.name + ' ' + song.artists)
-    if (song.name) keys.push(song.name)
-    let last
-    for (const kw of keys) {
-      try {
-        const d = await fetchJson(`https://oiapi.net/api/Kuwo?msg=${encodeURIComponent(kw)}&n=1&br=${br}`, { mobile: true, timeout: 8000 })
-        let url = d && d.data && d.data.url
-        let apiSong = d && d.data && d.data.song
-        let apiSinger = d && d.data && d.data.singer
-        let apiTime = d && d.data && d.data.time
-        if (!url && d && d.message) {
-          const um = String(d.message).match(/音乐链接[：:](\S+)/); if (um) url = um[1]
-          const sm = String(d.message).match(/歌名[：:]([^\n]+)/); if (sm) apiSong = sm[1].trim()
-          const gm = String(d.message).match(/歌手[：:]([^\n]+)/); if (gm) apiSinger = gm[1].trim()
-        }
-        if (!url) throw new Error('无链接')
-        if (kw.indexOf(' ') > 0 && !titleMatch(apiSong, song.name)) throw new Error('歌曲不匹配')
-        if (apiSinger && !artistMatch(song.artists, apiSinger)) throw new Error('歌手不匹配')
-        if (isPreviewDuration(apiTime, song.duration)) throw new Error('返回试听片段')
-        if (isJunkSong({ name: apiSong || song.name, artists: apiSinger || song.artists, album: '' })) throw new Error('非原曲')
-        if (!/^https?:\/\//i.test(url)) throw new Error('非法URL')
-        return { url, quality: q, source: '溯音酷我' }
-      } catch (e) { last = e }
+  async function qqOfficial(song) {
+    const mid = String(song.id || '')
+    if (!/^[0-9A-Za-z]{10,}$/.test(mid)) throw new Error('缺少QQ歌曲mid')
+    const body = {
+      req_0: { module: 'vkey.GetVkeyServer', method: 'CgiGetVkey', param: { guid: '10000', songmid: [mid], songtype: [0], uin: '0', loginflag: 1, platform: '20' } },
+      comm: { uin: 0, format: 'json', ct: 24, cv: 0 }
     }
-    throw last || new Error('溯音酷我失败')
-  }
-
-  async function kuwoOfficial(song) {
-    const raw = await fetchText(`http://search.kuwo.cn/r.s?client=kt&all=${encodeURIComponent(song.name + ' ' + (song.artists || ''))}&pn=0&rn=8&ft=music&rformat=json&encoding=utf8`, { mobile: true, timeout: 8000 })
-    let items = []
-    try {
-      const d = JSON.parse(raw.text().replace(/'/g, '"'))
-      items = (d.abslist || []).map(it => ({
-        rid: String(it.MP3RID || '').replace(/MP3_/, ''),
-        name: decodeEnt(it.NAME || ''),
-        singer: decodeEnt(it.ARTIST || ''),
-        album: decodeEnt(it.ALBUM || ''),
-        duration: Number(it.DURATION) || 0,
-        format: String(it.FORMAT || '')
-      })).filter(x => x.rid)
-    } catch (e) {
-      const re = /MP3RID['":]+MP3_?(\d+)/g; let m
-      while ((m = re.exec(raw.text()))) items.push({ rid: m[1], name: '', singer: '', album: '', duration: 0, format: '' })
-    }
-    if (!items.length) throw new Error('酷我搜索无结果')
-    const target = normKw(song.name)
-    const exact = (x) => !!target && normKw(x.name) === target
-    const contains = (x) => { const n = normKw(x.name); return !!target && !!n && (n.indexOf(target) >= 0 || target.indexOf(n) >= 0) }
-    // 过滤试听片段、伴奏/翻唱/铃声等；优先同歌名+同歌手+时长接近原曲的完整版本
-    const valid = items.filter(x => !isJunkSong({ name: x.name, artists: x.singer, album: x.album }) && !isPreviewDuration(x.duration, song.duration))
-    const strong = valid.filter(x => exact(x) && artistMatch(song.artists, x.singer))
-    const weak = valid.filter(x => exact(x) || contains(x))
-    const pool = strong.length ? strong : (weak.length ? weak : valid)
-    if (!pool.length) throw new Error('酷我搜索无可用原曲')
-    pool.sort((a, b) => {
-      const ea = exact(a) ? 0 : 1, eb = exact(b) ? 0 : 1
-      if (ea !== eb) return ea - eb
-      const aa = artistMatch(song.artists, a.singer) ? 0 : 1, ab = artistMatch(song.artists, b.singer) ? 0 : 1
-      if (aa !== ab) return aa - ab
-      if (song.duration && a.duration && b.duration) {
-        const da = Math.abs(a.duration - song.duration), db = Math.abs(b.duration - song.duration)
-        if (da !== db) return da - db
-      }
-      return (b.duration || 0) - (a.duration || 0)
+    const d = await fetchJson('https://u.y.qq.com/cgi-bin/musicu.fcg', {
+      method: 'POST',
+      headers: { 'Referer': 'https://y.qq.com/', 'Content-Type': 'application/json' },
+      body: JSON.stringify(body), timeout: 8000
     })
-    const pick = pool[0]
-    const conv = await fetchText(`http://antiserver.kuwo.cn/anti.s?type=convert_url&rid=${encodeURIComponent(pick.rid)}&format=mp3&response=url`, { mobile: true, timeout: 8000 })
-    const url = conv.text().trim()
-    if (!/^https?:\/\//i.test(url)) throw new Error('酷我convert未返回链接')
-    return { url, quality: '128k', source: '酷我官方' }
+    const data = d && d.req_0 && d.req_0.data
+    const info = data && data.midurlinfo && data.midurlinfo[0]
+    const purl = info && info.purl
+    if (!purl) throw new Error('QQ官方无免费链接')
+    const sip = (data.sip && data.sip[0]) || 'https://ws.stream.qqmusic.qq.com/'
+    return { url: sip + purl, quality: '128k', source: 'QQ官方' }
   }
 
-  async function suyin163(song) {
-    if (!/^\d+$/.test(String(song.id))) throw new Error('需要数字ID')
-    const d = await fetchJson(`https://oiapi.net/api/Music_163?id=${song.id}`, { timeout: 8000 })
+  // 仅在网易搜索中寻找「歌名完全相同 + 歌手匹配 + 时长接近」的原曲，找不到直接失败，不用翻唱/近似结果顶替
+  async function wyMatchSong(song) {
+    const target = normKw(song.name)
+    if (!target) return null
+    let songs = []
+    const queries = []
+    const withArtist = (song.name + ' ' + (song.artists || '')).trim()
+    if (withArtist) queries.push(withArtist)
+    if (song.name && song.name !== withArtist) queries.push(song.name)
+    for (const q of queries) {
+      try {
+        const r = await wySearch(q, 20)
+        if (r.songs && r.songs.length) { songs = r.songs; break }
+      } catch (e) { /* 试下一个关键词 */ }
+    }
+    const cand = songs.filter(s => {
+      if (normKw(s.name) !== target) return false
+      if (isJunkSong(s)) return false
+      if (song.artists && !artistMatch(song.artists, s.artists)) return false
+      if (song.duration && s.duration) {
+        const e = Number(song.duration), d = Number(s.duration)
+        if (e >= 60 && Math.abs(d - e) > Math.max(12, e * 0.12)) return false
+      }
+      return true
+    })
+    if (!cand.length) return null
+    if (song.duration) cand.sort((a, b) => Math.abs((a.duration || 0) - song.duration) - Math.abs((b.duration || 0) - song.duration))
+    return cand[0]
+  }
+
+  async function suyin163(song, platform) {
+    let id = ''
+    if ((!platform || platform === 'wy') && /^\d+$/.test(String(song.id || ''))) id = String(song.id)
+    else {
+      const hit = await wyMatchSong(song)
+      if (!hit) throw new Error('未找到匹配的原曲')
+      id = String(hit.id)
+    }
+    const d = await fetchJson(`https://oiapi.net/api/Music_163?id=${id}`, { timeout: 8000 })
     const items = (d.data && (d.data.items || d.data)) || []
     const first = Array.isArray(items) ? items[0] : null
     if (!first || !first.url) throw new Error('付费歌或无链接')
-    return { url: first.url, quality: '128k', source: '溯音163' }
+    return { url: first.url, quality: '128k', source: '网易音乐' }
   }
+
 
   // ---------------- 自定义音源（落雪协议，页面内执行） ----------------
   const sourceStore = new Map()
@@ -808,24 +729,17 @@
       if (hit && hit.url && !exclude.has(hit.source)) return hit
     }
     const q = String(quality || 'flac').toLowerCase()
-    const qLevels = q === '128k' ? ['128k'] : ['flac', '320k', '128k']
-    for (const level of qLevels) {
-      const chain = []
-      if (level === 'flac' || level === '320k') chain.push(() => suyinKuwo(song, level))
-      else {
-        if (platform === 'wy') chain.push(() => suyin163(song))
-        chain.push(() => kuwoOfficial(song))
-        chain.push(() => suyinKuwo(song, '128k'))
-      }
-      for (const fn of chain) {
-        try {
-          const r = await fn()
-          if (r && r.url) {
-            if (exclude.has(r.source)) continue
-            cacheSet(ck, r); return r
-          }
-        } catch (e) { /* 下一个源 */ }
-      }
+    const chain = []
+    if (platform === 'qq') chain.push(() => qqOfficial(song))
+    chain.push(() => suyin163(song, platform))
+    for (const fn of chain) {
+      try {
+        const r = await fn()
+        if (r && r.url) {
+          if (exclude.has(r.source)) continue
+          cacheSet(ck, r); return r
+        }
+      } catch (e) { /* 下一个源 */ }
     }
     const custom = await callCustomSources(song, q, platform, exclude)
     if (custom) { cacheSet(ck, custom); return custom }
@@ -855,9 +769,6 @@
       if (!keyword) throw new Error('缺少搜索关键词')
       const type = p.type || 'song'
       if (type === 'playlist') return ok(await wyPlaylistSearch(keyword, p.limit))
-      const source = p.source || 'all'
-      if (source === 'wy') return ok(await wySearch(keyword, p.limit))
-      if (source === 'kw') return ok(await kwSearch(keyword, p.limit))
       return ok(await allSearch(keyword, p.limit))
     },
     '/api/toplist': async () => ok(await wyToplist()),
