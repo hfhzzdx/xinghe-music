@@ -7,7 +7,7 @@
 (function (global) {
   'use strict'
 
-  const VERSION = '3.3.0'
+  const VERSION = '3.4.0'
   // 合规模式：不加载内置第三方音源，仅允许用户自行导入的合法音源
   const COMPLIANCE_MODE = true
   const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'
@@ -289,7 +289,7 @@
       throw new Error('歌单搜索暂不可用（' + ((e && e.message) || '网络异常') + '）')
     }
     const list = (r.playlists || []).map(x => ({
-      id: String(x.id), name: x.name,
+      id: String(x.id), name: x.name, platform: 'wy',
       cover: String(x.coverImgUrl || x.cover || '').replace(/^http:/, 'https:'),
       creator: ((x.creator || {}).nickname) || '',
       playCount: x.playCount || x.playcount || 0,
@@ -297,6 +297,31 @@
       description: x.description || ''
     }))
     return { platform: 'wy', keyword, total: r.playlistCount || r.playlist_count || list.length, list }
+  }
+
+  // QQ 音乐歌单搜索（musicu.fcg search_type=3）
+  async function qqPlaylistSearch(keyword, limit) {
+    limit = Math.min(Number(limit) || 20, 50)
+    const body = {
+      comm: { ct: '19', cv: '1859', uin: '0' },
+      req: { module: 'music.search.SearchCgiService', method: 'DoSearchForQQMusicDesktop', param: { num_per_page: limit, page_num: 1, query: keyword, search_type: 3 } }
+    }
+    const d = await fetchJson('https://u.y.qq.com/cgi-bin/musicu.fcg', {
+      method: 'POST', headers: { 'Referer': 'https://y.qq.com/', 'Content-Type': 'application/json' },
+      body: JSON.stringify(body), timeout: 10000
+    })
+    const data = d && d.req && d.req.data
+    const sl = data && data.body && data.body.songlist
+    if (!sl || !Array.isArray(sl.list)) throw new Error('QQ 音乐歌单搜索暂不可用')
+    const list = sl.list.map(x => ({
+      id: String(x.dissid || x.docid || ''), name: x.dissname || '', platform: 'qq',
+      cover: String(x.imgurl || '').replace(/^http:/, 'https:').replace(/^\/\//, 'https://'),
+      creator: (x.creator && x.creator.name) || '',
+      playCount: Number(x.listennum) || 0,
+      trackCount: Number(x.song_count) || 0,
+      description: x.introduction || ''
+    })).filter(x => x.id && x.name)
+    return { platform: 'qq', keyword, total: Number(sl.total) || list.length, list }
   }
 
   async function wyToplist() {
@@ -346,6 +371,118 @@
     const off = Math.max(0, Number(offset) || 0)
     const lim = Math.min(Number(limit) || 30, 50)
     return { platform: 'wy', cat, order: sortMode, total, list: list.slice(off, off + lim) }
+  }
+
+  // ---------------- 其他平台歌单（音乐馆） ----------------
+  let qqFeedCache = { t: 0, list: [] }
+  async function qqFeedPool() {
+    if (qqFeedCache.list.length && Date.now() - qqFeedCache.t < 10 * 60 * 1000) return qqFeedCache.list
+    const endpoint = 'https://u.y.qq.com/cgi-bin/musicu.fcg'
+    const pages = [0, 20, 40, 60]
+    const results = await Promise.allSettled(pages.map(From => fetchJson(endpoint, {
+      method: 'POST',
+      headers: { 'Referer': 'https://y.qq.com/', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ comm: { ct: 24, cv: 4747474 }, req_0: { module: 'music.playlist.PlaylistSquare', method: 'GetRecommendFeed', param: { From, Size: 20 } } }),
+      timeout: 12000
+    })))
+    const seen = new Set(); const list = []
+    for (const r of results) {
+      if (r.status !== 'fulfilled') continue
+      const arr = (((r.value || {}).req_0 || {}).data || {}).List || []
+      for (const it of arr) {
+        const b = (it && it.Playlist && it.Playlist.basic) || {}
+        const id = String(b.tid || '')
+        if (!id || seen.has(id)) continue
+        seen.add(id)
+        const cover = (b.cover && (b.cover.medium_url || b.cover.big_url || b.cover.small_url)) || ''
+        list.push({
+          id, name: b.title || '', platform: 'qq',
+          cover: String(cover).replace(/^http:/, 'https:').replace(/^\/\//, 'https://'),
+          creator: (b.creator && b.creator.nick) || '',
+          playCount: Number(b.play_cnt) || 0,
+          trackCount: Number(b.song_cnt) || 0,
+          createTime: (Number(b.create_time) || 0) * 1000,
+          updateTime: (Number(b.modify_time) || 0) * 1000,
+          description: String(b.desc || '').replace(/<[^>]+>/g, ' ').trim()
+        })
+      }
+    }
+    if (list.length) { qqFeedCache = { t: Date.now(), list } }
+    return list
+  }
+  async function qqPlaylists(order, limit, offset) {
+    const sortMode = (order === 'new' || order === '最新') ? 'new' : 'hot'
+    const pool = await qqFeedPool()
+    if (!pool.length) throw new Error('QQ 音乐歌单暂不可用')
+    const list = pool.slice()
+    if (sortMode === 'new') list.sort((a, b) => (b.createTime - a.createTime) || (b.playCount - a.playCount) || (String(b.id) > String(a.id) ? 1 : -1))
+    else list.sort((a, b) => (b.playCount - a.playCount) || (b.createTime - a.createTime) || (String(b.id) > String(a.id) ? 1 : -1))
+    const off = Math.max(0, Number(offset) || 0)
+    const lim = Math.min(Number(limit) || 30, 50)
+    return { platform: 'qq', cat: '全部', order: sortMode, total: list.length, list: list.slice(off, off + lim) }
+  }
+
+  const QISHUI_TOKEN = 'clt.luna.is.number.one'
+  let qishuiPoolCache = { t: 0, list: [] }
+  function qishuiCoverUrl(cover) {
+    if (!cover) return ''
+    if (typeof cover === 'string') return cover
+    const urls = Array.isArray(cover.urls) ? cover.urls : []
+    if (urls.length) {
+      const base = String(urls[0] || '')
+      const uri = String(cover.uri || '')
+      if (!uri) return base
+      return /^https?:/i.test(uri) ? uri : (base.replace(/\/+$/, '') + '/' + uri.replace(/^\/+/, '') + '~tplv-b829550vbb-resize:300:300.image')
+    }
+    return cover.url || ''
+  }
+  async function qishuiPool() {
+    if (qishuiPoolCache.list.length && Date.now() - qishuiPoolCache.t < 8 * 60 * 1000) return qishuiPoolCache.list
+    const calls = [0, 1, 2].map(() => fetchJson('https://beta-luna.douyin.com/luna/discover/mix', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'access-token': QISHUI_TOKEN, 'User-Agent': 'LunaOpenSDK/1.0.10', 'Referer': 'https://www.qishui.com/' },
+      body: JSON.stringify({ count: 20, block_type: 'discover_playlist' }),
+      timeout: 12000
+    }))
+    const results = await Promise.allSettled(calls)
+    const seen = new Set(); const list = []
+    for (const r of results) {
+      if (r.status !== 'fulfilled') continue
+      const blocks = (r.value && r.value.inner_block) || []
+      for (const b of blocks) {
+        if (!b || b.type !== 'discover_playlist') continue
+        const res = (b.resources || []).find(x => x && x.type === 'playlist' && x.entity && x.entity.playlist)
+        const p = res && res.entity && res.entity.playlist
+        if (!p) continue
+        const id = String(p.id || b.inner_block_id || '')
+        if (!id || seen.has(id)) continue
+        seen.add(id)
+        const stats = p.stats || {}
+        list.push({
+          id, name: p.title || p.public_title || b.title || '', platform: 'qishui',
+          cover: qishuiCoverUrl(p.url_cover),
+          creator: (p.owner && p.owner.nickname) || '汽水音乐',
+          playCount: Number(stats.count_collected) || Number(stats.count_visible) || 0,
+          trackCount: Number(p.count_tracks || (p.resource_cnt && p.resource_cnt.track_cnt)) || 0,
+          createTime: (Number(p.create_time) || 0) * 1000,
+          updateTime: (Number(p.update_time) || 0) * 1000,
+          description: p.desc || ''
+        })
+      }
+    }
+    if (list.length) { qishuiPoolCache = { t: Date.now(), list } }
+    return list
+  }
+  async function qishuiPlaylists(order, limit, offset) {
+    const sortMode = (order === 'new' || order === '最新') ? 'new' : 'hot'
+    const pool = await qishuiPool()
+    if (!pool.length) throw new Error('汽水音乐歌单暂不可用')
+    const list = pool.slice()
+    if (sortMode === 'new') list.sort((a, b) => (b.createTime - a.createTime) || (b.playCount - a.playCount) || (String(b.id) > String(a.id) ? 1 : -1))
+    else list.sort((a, b) => (b.playCount - a.playCount) || (b.createTime - a.createTime) || (String(b.id) > String(a.id) ? 1 : -1))
+    const off = Math.max(0, Number(offset) || 0)
+    const lim = Math.min(Number(limit) || 30, 50)
+    return { platform: 'qishui', cat: '全部', order: sortMode, total: list.length, list: list.slice(off, off + lim) }
   }
 
   // ---------------- 歌词（网易 / QQ / 酷狗兜底） ----------------
@@ -623,22 +760,49 @@
   }
 
   // ---------------- 聚合搜索 ----------------
-  // 聚合搜索：优先网易源；网易接口被限流/校验时自动改用 QQ 音乐搜索兜底
-  async function allSearch(keyword, limit) {
+  function interleave(a, b) {
+    const out = []
+    const n = Math.max(a.length, b.length)
+    for (let i = 0; i < n; i++) { if (a[i]) out.push(a[i]); if (b[i]) out.push(b[i]) }
+    return out
+  }
+  async function allSearch(keyword, limit, platform) {
     const lim = Math.min(Number(limit) || 20, 50)
-    let songs = [], wyErr = null
-    try {
-      const r = await wySearch(keyword, lim)
-      songs = (r.songs || []).map(s => Object.assign({ platform: 'wy' }, s))
-    } catch (e) { wyErr = e }
+    const pf = (platform === 'qq' || platform === 'wy') ? platform : 'all'
+    const [wyR, qqR] = await Promise.allSettled([
+      pf === 'qq' ? Promise.resolve(null) : wySearch(keyword, lim),
+      pf === 'wy' ? Promise.resolve(null) : qqSearchSongs(keyword, lim)
+    ])
+    const wySongs = (wyR.status === 'fulfilled' && wyR.value && wyR.value.songs) || []
+    const qqSongs = (qqR.status === 'fulfilled' && qqR.value && qqR.value.songs) || []
+    let songs = []
+    if (pf === 'wy') songs = wySongs
+    else if (pf === 'qq') songs = qqSongs
+    else songs = interleave(wySongs, qqSongs)
     if (!songs.length) {
-      try {
-        const q = await qqSearchSongs(keyword, lim)
-        if (q.songs && q.songs.length) songs = q.songs
-      } catch (e) { if (!wyErr) wyErr = e }
+      const err = pf === 'wy' ? wyR.reason : (pf === 'qq' ? qqR.reason : (wyR.reason || qqR.reason))
+      throw new Error('搜索服务暂不可用：' + ((err && err.message) || '网络异常'))
     }
-    if (!songs.length && wyErr) throw new Error('搜索服务暂不可用：' + ((wyErr && wyErr.message) || '网络异常'))
-    return { platform: 'all', keyword, songs: songs.slice(0, lim) }
+    return { platform: pf, keyword, songs }
+  }
+  async function allPlaylistSearch(keyword, limit, platform) {
+    const lim = Math.min(Number(limit) || 20, 50)
+    const pf = (platform === 'qq' || platform === 'wy') ? platform : 'all'
+    const [wyR, qqR] = await Promise.allSettled([
+      pf === 'qq' ? Promise.resolve(null) : wyPlaylistSearch(keyword, lim),
+      pf === 'wy' ? Promise.resolve(null) : qqPlaylistSearch(keyword, lim)
+    ])
+    const wyList = (wyR.status === 'fulfilled' && wyR.value && wyR.value.list) || []
+    const qqList = (qqR.status === 'fulfilled' && qqR.value && qqR.value.list) || []
+    let list = []
+    if (pf === 'wy') list = wyList
+    else if (pf === 'qq') list = qqList
+    else list = interleave(wyList, qqList)
+    if (!list.length) {
+      const err = pf === 'wy' ? wyR.reason : (pf === 'qq' ? qqR.reason : (wyR.reason || qqR.reason))
+      throw new Error('歌单搜索暂不可用：' + ((err && err.message) || '网络异常'))
+    }
+    return { platform: pf, keyword, list }
   }
 
 // ---------------- QQ / 喜马拉雅 / 汽水 歌单 ----------------
@@ -1289,12 +1453,16 @@
       const keyword = p.q || p.keyword
       if (!keyword) throw new Error('缺少搜索关键词')
       const type = p.type || 'song'
-      if (type === 'playlist') return ok(await wyPlaylistSearch(keyword, p.limit))
-      return ok(await allSearch(keyword, p.limit))
+      if (type === 'playlist') return ok(await allPlaylistSearch(keyword, p.limit, p.platform))
+      return ok(await allSearch(keyword, p.limit, p.platform))
     },
     '/api/toplist': async () => ok(await wyToplist()),
     '/api/categories': async () => ok(PLAYLIST_CATS),
-    '/api/playlists': async (p) => ok(await wyPlaylists(p.cat, p.order, p.limit, p.offset)),
+    '/api/playlists': async (p) => {
+      if (p.platform === 'qq') return ok(await qqPlaylists(p.order, p.limit, p.offset))
+      if (p.platform === 'qishui') return ok(await qishuiPlaylists(p.order, p.limit, p.offset))
+      return ok(await wyPlaylists(p.cat, p.order, p.limit, p.offset))
+    },
     '/api/url': async (p) => {
       const song = { id: p.id || '', name: p.name || '', artists: p.artists || p.artist || '', album: p.album || '', duration: Number(p.duration) || 0 }
       if (!song.name) throw new Error('缺少歌曲名')

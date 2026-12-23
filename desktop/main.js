@@ -3,7 +3,7 @@
  * 启动时自动拉起内置代理服务（子进程），随机端口，加载前端。
  */
 'use strict'
-const { app, BrowserWindow, ipcMain, dialog, Tray, Menu, shell, powerSaveBlocker } = require('electron')
+const { app, BrowserWindow, ipcMain, dialog, Tray, Menu, shell, powerSaveBlocker, screen } = require('electron')
 const path = require('path')
 const fs = require('fs')
 const { spawn } = require('child_process')
@@ -13,6 +13,9 @@ let tray = null
 let serverProc = null
 let serverPort = 0
 let mainWindow = null
+let lyricsWin = null
+let lyricsPayload = null
+let lyricsSaveTimer = null
 
 function isDev() { return !app.isPackaged }
 
@@ -141,6 +144,135 @@ function loadMinToTray() {
   } catch (e) {}
   return false
 }
+
+// ---------- 桌面歌词悬浮窗（无边框、透明、置顶、可拖动，位置记忆） ----------
+function sanitizeLyrics(p) {
+  p = p && typeof p === 'object' ? p : {}
+  const cut = (v, n) => String(v == null ? '' : v).slice(0, n || 300)
+  return {
+    active: !!p.active,
+    song: cut(p.song, 120), artist: cut(p.artist, 120),
+    line: cut(p.line, 300), trans: cut(p.trans, 300), next: cut(p.next, 300),
+    playing: !!p.playing,
+    accent: /^#[0-9a-fA-F]{3,8}$/.test(String(p.accent || '')) ? String(p.accent) : '#3ec98a'
+  }
+}
+function clampLyricsPos(pos, width, height) {
+  let x = pos && Number.isFinite(pos.x) ? pos.x : null
+  let y = pos && Number.isFinite(pos.y) ? pos.y : null
+  let w = pos && Number.isFinite(pos.width) ? Math.max(360, Math.min(1400, pos.width)) : width
+  let h = pos && Number.isFinite(pos.height) ? Math.max(96, Math.min(300, pos.height)) : height
+  if (x == null || y == null) {
+    const wa = screen.getPrimaryDisplay().workArea
+    x = Math.round(wa.x + (wa.width - w) / 2)
+    y = Math.round(wa.y + wa.height - h - 76)
+  } else {
+    // 多显示器/分辨率变化后仍保证窗口至少有一部分可见
+    const displays = screen.getAllDisplays()
+    const visible = displays.some(d => {
+      const a = d.workArea
+      return x + w > a.x + 60 && x < a.x + a.width - 60 && y + h > a.y + 20 && y < a.y + a.height - 20
+    })
+    if (!visible) {
+      const wa = screen.getPrimaryDisplay().workArea
+      x = Math.round(wa.x + (wa.width - w) / 2)
+      y = Math.round(wa.y + wa.height - h - 76)
+    }
+  }
+  return { x: Math.round(x), y: Math.round(y), width: Math.round(w), height: Math.round(h) }
+}
+function openLyricsWindow() {
+  if (lyricsWin && !lyricsWin.isDestroyed()) {
+    if (!lyricsWin.isVisible()) lyricsWin.showInactive()
+    return
+  }
+  const pos = clampLyricsPos(readPref().lyricsPos, 820, 132)
+  lyricsWin = new BrowserWindow({
+    width: pos.width, height: pos.height, x: pos.x, y: pos.y,
+    frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false,
+    alwaysOnTop: true, skipTaskbar: true, resizable: true, minimizable: false, maximizable: false, fullscreenable: false,
+    show: false, title: '星河音乐 · 桌面歌词',
+    webPreferences: {
+      preload: path.join(__dirname, 'lyrics-preload.js'),
+      contextIsolation: true, nodeIntegration: false, webSecurity: true, backgroundThrottling: false
+    }
+  })
+  try { lyricsWin.setAlwaysOnTop(true, 'screen-saver') } catch (e) { /* 旧系统忽略 */ }
+  try { lyricsWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }) } catch (e) {}
+  try { lyricsWin.setMenuBarVisibility(false) } catch (e) {}
+  lyricsWin.loadFile(path.join(__dirname, 'lyrics.html'))
+  lyricsWin.once('ready-to-show', () => {
+    if (lyricsWin && !lyricsWin.isDestroyed()) lyricsWin.showInactive()
+    if (lyricsPayload && lyricsWin && !lyricsWin.isDestroyed()) {
+      try { lyricsWin.webContents.send('lyrics-data', lyricsPayload) } catch (e) {}
+    }
+  })
+  const persistPos = () => {
+    clearTimeout(lyricsSaveTimer)
+    lyricsSaveTimer = setTimeout(() => {
+      if (!lyricsWin || lyricsWin.isDestroyed()) return
+      try {
+        const b = lyricsWin.getBounds()
+        writePref({ lyricsPos: { x: b.x, y: b.y, width: b.width, height: b.height } })
+      } catch (e) {}
+    }, 400)
+  }
+  lyricsWin.on('move', persistPos)
+  lyricsWin.on('resize', persistPos)
+  lyricsWin.on('closed', () => {
+    const wasQuitting = app.isQuitting
+    lyricsWin = null
+    clearTimeout(lyricsSaveTimer)
+    if (!wasQuitting && mainWindow && !mainWindow.isDestroyed()) {
+      try { mainWindow.webContents.send('lyrics-state', false) } catch (e) {}
+    }
+  })
+  lyricsWin.webContents.on('will-navigate', (e) => e.preventDefault())
+  lyricsWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+}
+function closeLyricsWindow() {
+  const w = lyricsWin
+  lyricsWin = null
+  if (w && !w.isDestroyed()) { try { w.destroy() } catch (e) {} }
+}
+ipcMain.on('lyrics-toggle', (e, open) => {
+  if (!mainWindow || mainWindow.isDestroyed() || e.sender !== mainWindow.webContents) return
+  if (open) openLyricsWindow()
+  else closeLyricsWindow()
+})
+ipcMain.on('lyrics-update', (e, payload) => {
+  if (!mainWindow || mainWindow.isDestroyed() || e.sender !== mainWindow.webContents) return
+  lyricsPayload = sanitizeLyrics(payload)
+  if (lyricsWin && !lyricsWin.isDestroyed() && !lyricsWin.webContents.isLoading()) {
+    try { lyricsWin.webContents.send('lyrics-data', lyricsPayload) } catch (er) {}
+  }
+})
+ipcMain.on('lyrics-ready', (e) => {
+  if (!lyricsWin || e.sender !== lyricsWin.webContents) return
+  if (lyricsPayload) { try { e.sender.send('lyrics-data', lyricsPayload) } catch (er) {} }
+})
+ipcMain.on('lyrics-command', (e, action) => {
+  if (!lyricsWin || e.sender !== lyricsWin.webContents) return
+  const a = String(action || '')
+  if (['prev', 'next', 'toggle'].indexOf(a) < 0) return
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try { mainWindow.webContents.send('lyrics-command', a) } catch (er) {}
+  }
+  if (lyricsWin && !lyricsWin.isDestroyed()) {
+    // 让歌词窗即时给出反馈（播放状态随后由主窗口同步回来）
+    if (a === 'toggle' && lyricsPayload) {
+      lyricsPayload = Object.assign({}, lyricsPayload, { playing: !lyricsPayload.playing })
+      try { lyricsWin.webContents.send('lyrics-data', lyricsPayload) } catch (er) {}
+    }
+  }
+})
+ipcMain.on('lyrics-disable', (e) => {
+  if (!lyricsWin || e.sender !== lyricsWin.webContents) return
+  closeLyricsWindow()
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try { mainWindow.webContents.send('lyrics-state', false) } catch (er) {}
+  }
+})
 
 function createTray() {
   try {
@@ -383,4 +515,4 @@ app.on('window-all-closed', () => {
   stopServer()
   if (process.platform !== 'darwin') app.quit()
 })
-app.on('before-quit', () => { stopServer() })
+app.on('before-quit', () => { app.isQuitting = true; closeLyricsWindow(); stopServer() })

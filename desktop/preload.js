@@ -2,6 +2,8 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
 let preloadUpdateHandler = null
+let preloadLyricsCmdHandler = null
+let preloadLyricsStateHandler = null
 contextBridge.exposeInMainWorld('desktopAPI', {
   isElectron: true,
   setPref: (pref) => ipcRenderer.send('set-pref', pref),
@@ -21,5 +23,18 @@ contextBridge.exposeInMainWorld('desktopAPI', {
   },
   offUpdateProgress: () => {
     if (preloadUpdateHandler) { ipcRenderer.removeListener('update-progress', preloadUpdateHandler); preloadUpdateHandler = null }
+  },
+  // 桌面歌词
+  lyricsToggle: (open) => ipcRenderer.send('lyrics-toggle', !!open),
+  lyricsUpdate: (payload) => ipcRenderer.send('lyrics-update', payload || {}),
+  onLyricsCommand: (cb) => {
+    if (preloadLyricsCmdHandler) ipcRenderer.removeListener('lyrics-command', preloadLyricsCmdHandler)
+    preloadLyricsCmdHandler = (_e, action) => { try { cb(action) } catch (e) {} }
+    ipcRenderer.on('lyrics-command', preloadLyricsCmdHandler)
+  },
+  onLyricsState: (cb) => {
+    if (preloadLyricsStateHandler) ipcRenderer.removeListener('lyrics-state', preloadLyricsStateHandler)
+    preloadLyricsStateHandler = (_e, on) => { try { cb(!!on) } catch (e) {} }
+    ipcRenderer.on('lyrics-state', preloadLyricsStateHandler)
   }
 })

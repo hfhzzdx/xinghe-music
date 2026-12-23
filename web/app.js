@@ -2,7 +2,7 @@
 const { createApp, ref, computed, onMounted, watch, nextTick } = Vue
 
 // 版本号（发布新版本时与 package.json / 服务端 / 内嵌引擎同步修改）
-const APP_VERSION = '3.3.0'
+const APP_VERSION = '3.4.0'
 // 合规模式：不内置任何音源（含第三方聚合脚本与内置直连源），仅允许用户自行导入合法音源
 const COMPLIANCE_MODE = true
 const UPDATE_MANIFEST_URL = 'https://raw.githubusercontent.com/hfhzzdx/xinghe-music/main/update.json'
@@ -51,6 +51,7 @@ const SongTable = {
         <span class="st-idx">{{ current && current.name===s.name && current.id===s.id ? '♪' : i+1 }}</span>
         <span class="st-name">
           <span class="st-name-txt">{{ s.name }}</span>
+          <span class="q-tag plat-tag" v-if="s.platform && s.platform!=='wy'">{{ pShort(s.platform) }}</span>
           <span class="q-tag" v-if="s.platform==='kw' || s.id===''">SQ</span>
         </span>
         <span class="st-artist">{{ s.artists || '未知' }}</span>
@@ -67,6 +68,7 @@ const SongTable = {
   setup(props, { emit }) {
     function fmt(s) { s = Math.floor(s || 0); return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0') }
     function isFav(s) { return (props.favorites || []).some(x => x.name === s.name && x.id === s.id) }
+    function pShort(p) { return ({ qq: 'QQ', qishui: '汽水', ximalaya: '喜马', kw: '酷我' }[p]) || String(p || '').toUpperCase() }
     let lastClick = { t: 0, i: -1 }
     function rowClick(s, list, i) {
       // 触屏设备单击即播放；桌面端单击选中、双击播放（300ms 内二次点击模拟双击）
@@ -75,7 +77,7 @@ const SongTable = {
       if (now - lastClick.t < 320 && lastClick.i === i) { emit('play', s, list); lastClick.t = 0 }
       else { lastClick.t = now; lastClick.i = i }
     }
-    return { fmt, isFav, rowClick }
+    return { fmt, isFav, rowClick, pShort }
   }
 }
 
@@ -91,6 +93,14 @@ const app = createApp({
     const searched = ref(false); const searching = ref(false)
     const searchResults = ref([])
     const searchPlaylists = ref([])
+    const searchPlatform = ref('all')
+    const searchPlatforms = [
+      { key: 'all', label: '聚合大全' },
+      { key: 'wy', label: '网易云音乐' },
+      { key: 'qq', label: 'QQ音乐' }
+    ]
+    const displaySearchSongs = computed(() => searchPlatform.value === 'all' ? searchResults.value : searchResults.value.filter(s => (s.platform || 'wy') === searchPlatform.value))
+    const displaySearchPlaylists = computed(() => searchPlatform.value === 'all' ? searchPlaylists.value : searchPlaylists.value.filter(s => (s.platform || 'wy') === searchPlatform.value))
     const shareUrl = ref(''); const importMsg = ref(''); const importErr = ref(false)
     const importing = ref(false); const showImportModal = ref(false)
     const toast = ref(''); let toastTimer
@@ -108,6 +118,12 @@ const app = createApp({
 
     // 音乐馆
     const hallSort = ref('hot'); const hallCat = ref('全部')
+    const hallPlatform = ref(loadLS('hallPlatform', 'wy'))
+    const hallPlatforms = [
+      { key: 'wy', label: '网易云音乐' },
+      { key: 'qq', label: 'QQ音乐' },
+      { key: 'qishui', label: '汽水音乐' }
+    ]
     const hallPlaylists = ref([]); const showCats = ref(false); const hallLoading = ref(false)
     const categories = ref({})
     // 排行榜
@@ -158,6 +174,7 @@ const app = createApp({
     function publishMedia(force){
       // 桌面端：播放期间阻止系统休眠/后台冻结，保证卡顿后看门狗仍能自动换源续播
       try{ if(window.desktopAPI && typeof window.desktopAPI.setPlaying === 'function') window.desktopAPI.setPlaying(!!wantPlaying) }catch(e){}
+      syncDesktopLyric(false)
       if(!isNativeCap || !current.value) return
       const p = nativeMediaPlugin()
       if(!p || typeof p.update !== 'function') return
@@ -237,6 +254,7 @@ const app = createApp({
     const quality = ref(loadLS('quality', 'flac'))
     const dlQuality = ref(loadLS('dlQuality', 'flac'))
     const playMode = ref(loadLS('playMode', 0))
+    const desktopLyricOn = ref(loadLS('desktopLyricOn', false))
     const playCfg = ref(Object.assign({ autoplay:false, rememberVolume:true, showLyric:true, showTrans:true, autoNextOnError:true, defaultVolume:0.8 }, loadLS('playCfg', {})))
     // 车载蓝牙歌词：开启后通过 MediaSession 把当前歌词写入标题位，供蓝牙车机显示
     const carLyric = ref(loadLS('carLyric', false))
@@ -427,8 +445,8 @@ const app = createApp({
       try{
         // 聚合搜索：歌曲（内置网易源）与列表并行搜索
         const [songRes, plRes] = await Promise.all([
-          api('/api/search',{q:kw,limit:30,source:'all'}).catch(e=>({code:-1,message:'连接服务失败'})),
-          api('/api/search',{q:kw,type:'playlist',limit:30}).catch(()=>({code:-1}))
+          api('/api/search',{q:kw,limit:30,source:'all',platform:'all'}).catch(e=>({code:-1,message:'连接服务失败'})),
+          api('/api/search',{q:kw,type:'playlist',limit:30,platform:'all'}).catch(()=>({code:-1}))
         ])
         if(seq!==searchSeq) return
         if(songRes.code===0){ searchResults.value=songRes.data.songs; serverOk.value=true }
@@ -497,15 +515,26 @@ const app = createApp({
     function fmtDate(ts){const d=new Date(ts);return (d.getMonth()+1)+'/'+d.getDate()+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')}
 
     // ---------- 音乐馆 ----------
+    function switchHallPlatform(p){
+      if(hallPlatform.value===p) return
+      hallPlatform.value=p; saveLS('hallPlatform',p)
+      if(p!=='wy'){ showCats.value=false; hallCat.value='全部' }
+      hallPlaylists.value=[]
+      loadPlaylists()
+    }
     async function loadPlaylists(){
       hallLoading.value=true
+      const pf = hallPlatform.value
       try{
-        const d=await api('/api/playlists',{cat:hallCat.value,order:hallSort.value,limit:30})
+        const d=await api('/api/playlists',{platform:pf,cat:hallCat.value,order:hallSort.value,limit:30})
+        if(pf!==hallPlatform.value) return
         if(d.code===0)hallPlaylists.value=d.data.list
-        else showToast(d.message||'加载歌单失败')
-      }catch(e){showToast('加载歌单失败')}
-      finally{hallLoading.value=false}
-      try{const c=await api('/api/categories');if(c.code===0)categories.value=c.data}catch(e){}
+        else { hallPlaylists.value=[]; showToast(d.message||'加载歌单失败') }
+      }catch(e){ if(pf===hallPlatform.value){ hallPlaylists.value=[]; showToast('加载歌单失败') } }
+      finally{if(pf===hallPlatform.value)hallLoading.value=false}
+      if(pf==='wy'){
+        try{const c=await api('/api/categories');if(c.code===0)categories.value=c.data}catch(e){}
+      }
     }
     function openPlaylist(pl){
       api('/api/playlist',{id:pl.id,platform:pl.platform||'wy'}).then(d=>{
@@ -1117,7 +1146,10 @@ const app = createApp({
     // 安卓端由原生插件（XingheMedia）在后台/熄屏时定时调用，保证卡顿后仍能自动换源续播
     window.__xhTick = watchdogTick
     setInterval(watchdogTick, 1500)
-    document.addEventListener('visibilitychange', ()=>{ if(document.hidden) savePlayState(); else watchdogTick() })
+    document.addEventListener('visibilitychange', ()=>{
+      if(document.hidden) savePlayState()
+      else { watchdogTick(); syncDesktopLyric(false); if(!isElectron) checkUpdate() }
+    })
 
     // ---------- 歌词 ----------
     const lyrics = ref([]); const lyricLoading = ref(false); const lrcBox = ref(null)
@@ -1129,6 +1161,34 @@ const app = createApp({
       for(let i=0;i<arr.length;i++){ if(arr[i].t<=t+0.2) idx=i; else break }
       return idx
     })
+    let lastDesktopLyricKey = ''
+    function syncDesktopLyric(force){
+      if(!isElectron || !window.desktopAPI || typeof window.desktopAPI.lyricsUpdate !== 'function') return
+      const s = current.value
+      let payload
+      if(!s){
+        payload = { active:false, song:'', artist:'', line:'', trans:'', next:'', playing:false, accent:themeAccent() }
+      }else{
+        const i = lyricIndex.value
+        const cur = i>=0 ? lyrics.value[i] : null
+        const nxt = i>=0 ? lyrics.value[i+1] : (lyrics.value[0] || null)
+        payload = {
+          active:true, song:s.name||'', artist:s.artists||'',
+          line: cur ? (cur.text||'') : (lyricLoading.value ? '歌词加载中…' : (lyrics.value.length ? '♪' : '暂无歌词')),
+          trans: (cur && playCfg.value.showTrans) ? (cur.trans||'') : '',
+          next: nxt ? (nxt.text||'') : '',
+          playing: !!wantPlaying, accent: themeAccent()
+        }
+      }
+      const key = JSON.stringify(payload)
+      if(!force && key === lastDesktopLyricKey) return
+      lastDesktopLyricKey = key
+      try{ window.desktopAPI.lyricsUpdate(payload) }catch(e){}
+    }
+    function themeAccent(){
+      const t = themes.find(x => x.key === theme.value)
+      return (t && t.color) || '#3ec98a'
+    }
     function parseLrc(text){
       if(!text) return []
       const out=[]; const re=/\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g
@@ -1203,6 +1263,7 @@ const app = createApp({
       box.scrollTo({top:Math.max(0,top), behavior: smooth===false?'auto':'smooth'})
     }
     watch(lyricIndex, i=>{
+      syncDesktopLyric(false)
       if(carLyric.value) publishMedia(false)
       if(!showFull.value||i<0) return
       nextTick(()=>scrollToLyric(i))
@@ -1225,6 +1286,15 @@ const app = createApp({
 
     watch(bgImage, v => saveLS('bgImage',v))
     watch(playMode, v => { modeIdx.value = v })
+    watch(theme, () => syncDesktopLyric(true))
+    watch(desktopLyricOn, v => {
+      saveLS('desktopLyricOn', !!v)
+      if(isElectron && window.desktopAPI && typeof window.desktopAPI.lyricsToggle === 'function'){
+        try{ window.desktopAPI.lyricsToggle(!!v) }catch(e){}
+      }
+      lastDesktopLyricKey = ''
+      if(v) setTimeout(()=>syncDesktopLyric(true), 60)
+    })
 
     function acceptLegal(){
       showLegal.value=false
@@ -1399,6 +1469,25 @@ const app = createApp({
       // 启动后延迟检查更新（不阻塞界面），之后每 6 小时检查一次
       setTimeout(() => { checkUpdate() }, 2500)
       setInterval(() => { checkUpdate() }, 6 * 3600 * 1000)
+      // 桌面歌词：同步歌词窗口指令（上一曲/播放暂停/下一曲）与开关状态
+      if(isElectron && window.desktopAPI){
+        try{
+          if(typeof window.desktopAPI.onLyricsCommand === 'function'){
+            window.desktopAPI.onLyricsCommand((action)=>{
+              if(action === 'prev') prev()
+              else if(action === 'next') next()
+              else if(action === 'toggle') togglePlay()
+            })
+          }
+          if(typeof window.desktopAPI.onLyricsState === 'function'){
+            window.desktopAPI.onLyricsState((on)=>{ if(!on) desktopLyricOn.value = false })
+          }
+        }catch(e){}
+        if(desktopLyricOn.value && typeof window.desktopAPI.lyricsToggle === 'function'){
+          try{ window.desktopAPI.lyricsToggle(true) }catch(e){}
+          setTimeout(()=>syncDesktopLyric(true), 300)
+        }
+      }
       // 蓝牙/车机媒体按键（上一曲/下一曲/播放/暂停）回调
       if(isNativeCap){
         const mp = nativeMediaPlugin()
@@ -1417,13 +1506,14 @@ const app = createApp({
     })
 
     return {
-      tab, go, searchView, keyword, lastKeyword, searched, searching, searchResults, searchPlaylists,
+      appVersion: APP_VERSION, tab, go, searchView, keyword, lastKeyword, searched, searching, searchResults, searchPlaylists,
+      searchPlatform, searchPlatforms, displaySearchSongs, displaySearchPlaylists,
       shareUrl, importMsg, importErr, importing, showImportModal, toast, platformLabel,
-      hallSort, hallCat, hallPlaylists, showCats, hallLoading, categories, pickCat,
+      hallSort, hallCat, hallPlatform, hallPlatforms, switchHallPlatform, hallPlaylists, showCats, hallLoading, categories, pickCat,
       ranks, curRank, rankSongs, favView, favorites, savedPlaylists,
       hisView, historySongs, historyPlaylists, clearHistory, removeHistoryPl, fmtDate,
       downloads, dlFilter, filteredDownloads, downloadDir, androidDlName, refreshDownloadDir, chooseDownloadDir, resetDownloadDir, openDownloadDir, retryDownload, downloadAll,
-      settingGroups, curSetting, builtinSources, onBuiltinSourceChange, themes, theme, curThemeLabel, showAnim, minToTray, quality, dlQuality,
+      settingGroups, curSetting, builtinSources, onBuiltinSourceChange, themes, theme, curThemeLabel, showAnim, minToTray, quality, dlQuality, desktopLyricOn,
       playMode, playCfg, qualityCfg, qualityLabel, customSources, sourceUrl, sourceMsg, sourceErr, srcImporting, carLyric,
       showLegal, acceptLegal, complianceMode, showUpdate, updateInfo, updateChecking, updateDownloading, updateProgress, updateError, checkUpdate, dismissUpdate, doUpdate, importSourceUrl, onSourceFile, toggleSource, removeSource,
       bgImage, bgUrl, bgStyle, pickBgFile, onBgFile, applyBgUrl, clearBg, bgFileInput, sourceFileInput, pickSourceFile,

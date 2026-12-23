@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#ffffff">
 <title>星河音乐 · Xinghe Music</title>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=3.4.0">
 </head>
 <body>
 <div id="app" v-cloak>
@@ -63,7 +63,7 @@
       <!-- ---------- 搜索页 ---------- -->
       <section v-if="tab==='search'" class="page">
         <div class="source-tabs">
-          <span class="on src-all">聚合大全</span>
+          <span v-for="p in searchPlatforms" :key="p.key" :class="{on: searchPlatform===p.key}" @click="searchPlatform=p.key">{{ p.label }}</span>
         </div>
         <div v-if="!searched" class="center-hint">
           <div class="hint-emoji">搜我所想～～ 😊</div>
@@ -71,43 +71,46 @@
             <input v-model="keyword" @input="onKeywordInput" @keyup.enter="doSearch" class="import-input" placeholder="输入歌曲名 / 歌手名，输入即搜…" type="search">
             <button class="btn-green" @click="doSearch">搜索</button>
           </div>
-          <p class="hint-sub">聚合搜索 · 输入关键词自动搜索歌曲与歌单；搜索结果点击为临时播放，播完回到原播放列表</p>
+          <p class="hint-sub">聚合搜索 · 同时搜索网易云音乐与 QQ 音乐的歌曲和歌单，可按平台筛选；搜索结果点击为临时播放，播完回到原播放列表</p>
           <p class="hint-sub">歌单导入请前往「音乐馆 → 打开歌单」</p>
         </div>
         <div v-else>
           <div class="result-bar">
             <span class="result-title">“{{ lastKeyword }}” 的搜索结果</span>
-            <span class="result-count" v-if="searchView==='song'">{{ searching ? '搜索中…' : searchResults.length + ' 首' }}</span>
-            <span class="result-count" v-else>{{ searching ? '搜索中…' : searchPlaylists.length + ' 个歌单' }}</span>
+            <span class="result-count" v-if="searchView==='song'">{{ searching ? '搜索中…' : displaySearchSongs.length + ' 首' }}</span>
+            <span class="result-count" v-else>{{ searching ? '搜索中…' : displaySearchPlaylists.length + ' 个歌单' }}</span>
           </div>
           <song-table v-if="searchView==='song'" :touch="isTouch"
-            :songs="searchResults" :current="current" :favorites="favorites"
+            :songs="displaySearchSongs" :current="current" :favorites="favorites"
             @play="playTemp" @fav="toggleFav" @download="downloadSong"></song-table>
           <template v-else>
-            <div class="pl-grid search-pl-grid" v-if="searchPlaylists.length">
-              <div class="pl-card" v-for="pl in searchPlaylists" :key="pl.id" @click="openPlaylist(pl)">
+            <div class="pl-grid search-pl-grid" v-if="displaySearchPlaylists.length">
+              <div class="pl-card" v-for="pl in displaySearchPlaylists" :key="(pl.platform||'wy')+'_'+pl.id" @click="openPlaylist(pl)">
                 <div class="pl-cover-wrap">
                   <img :src="proxyImg(pl.cover)" v-if="pl.cover" class="pl-cover" alt="" loading="lazy">
                   <div class="pl-cover-ph" v-else>♫</div>
                   <span class="pl-playcount">▷ {{ fmtCount(pl.playCount) }}</span>
                 </div>
                 <div class="pl-title">{{ pl.name }}</div>
-                <div class="pl-meta">{{ pl.creator || '网易云音乐' }} · {{ pl.trackCount }} 首</div>
+                <div class="pl-meta">{{ pl.creator || '未知作者' }} · {{ platformLabel(pl.platform) }} · {{ pl.trackCount }} 首</div>
               </div>
             </div>
-            <div v-else class="empty">{{ searching ? '正在搜索歌单…' : '未找到相关歌单，换个关键词试试' }}</div>
+            <div v-else class="empty">{{ searching ? '正在搜索歌单…' : '未找到相关歌单，换个关键词或切换平台试试' }}</div>
           </template>
         </div>
       </section>
 
       <!-- ---------- 音乐馆 ---------- -->
       <section v-if="tab==='hall'" class="page">
+        <div class="hall-platforms">
+          <span v-for="p in hallPlatforms" :key="p.key" :class="{on:hallPlatform===p.key}" @click="switchHallPlatform(p.key)">{{ p.label }}</span>
+        </div>
         <div class="hall-tabs">
           <span :class="{on:hallSort==='hot'}" @click="hallSort='hot'; loadPlaylists()">最热</span>
           <span :class="{on:hallSort==='new'}" @click="hallSort='new'; loadPlaylists()">最新</span>
           <span class="hall-open" @click="showImportModal=true">＋ 打开歌单 ▾</span>
         </div>
-        <div class="cat-panel" v-if="showCats">
+        <div class="cat-panel" v-if="showCats && hallPlatform==='wy'">
           <div class="cat-group" v-for="(items, gname) in categories" :key="gname">
             <div class="cat-gname">{{ gname }}</div>
             <div class="cat-tags">
@@ -120,20 +123,21 @@
           </div>
         </div>
         <div class="hall-toolbar">
-          <button class="cat-toggle" @click="showCats=!showCats">{{ showCats?'收起分类':'分类筛选 ▾' }} · {{ hallCat }}</button>
+          <button class="cat-toggle" v-if="hallPlatform==='wy'" @click="showCats=!showCats">{{ showCats?'收起分类':'分类筛选 ▾' }} · {{ hallCat }}</button>
+          <span class="hall-home-tab" v-if="hallPlatform!=='wy'">{{ hallPlatform==='qq' ? 'QQ音乐歌单广场' : '汽水音乐推荐歌单' }} · {{ hallSort==='new' ? '按创建时间倒序' : '按热度倒序' }}</span>
           <span class="hall-loading" v-if="hallLoading">加载中…</span>
         </div>
         <div class="pl-grid">
-          <div class="pl-card" v-for="pl in hallPlaylists" :key="pl.id" @click="openPlaylist(pl)">
+          <div class="pl-card" v-for="pl in hallPlaylists" :key="(pl.platform||'wy')+'_'+pl.id" @click="openPlaylist(pl)">
             <div class="pl-cover-wrap">
               <img :src="proxyImg(pl.cover)" v-if="pl.cover" class="pl-cover" alt="" loading="lazy">
               <div class="pl-cover-ph" v-else>♫</div>
               <span class="pl-playcount">▷ {{ fmtCount(pl.playCount) }}</span>
             </div>
             <div class="pl-title">{{ pl.name }}</div>
-            <div class="pl-meta">{{ pl.creator || '星河音乐' }} · {{ pl.trackCount }} 首<span v-if="hallSort==='new' && pl.createTime"> · {{ fmtDate(pl.createTime) }}</span></div>
+            <div class="pl-meta">{{ pl.creator || platformLabel(pl.platform) }} · {{ platformLabel(pl.platform) }} · {{ pl.trackCount }} 首<span v-if="hallSort==='new' && pl.createTime"> · {{ fmtDate(pl.createTime) }}</span></div>
           </div>
-          <div v-if="!hallPlaylists.length && !hallLoading" class="empty">暂无歌单，试试切换分类或拉取「最新」</div>
+          <div v-if="!hallPlaylists.length && !hallLoading" class="empty">暂无歌单，试试切换平台、排序或分类</div>
         </div>
       </section>
 
@@ -283,6 +287,12 @@
             <div class="seg quality-seg">
               <span v-for="qq in ['flac','320k','128k']" :key="qq" :class="{on:quality===qq}" @click="quality=qq; saveAllCfg()">{{ qq==='flac'?'无损 FLAC':qq==='320k'?'高品 320K':'标准 128K' }}</span>
             </div>
+            <div class="set-subtitle">版本更新</div>
+            <div class="ver-row">
+              <span class="set-hint">当前版本 v{{ appVersion }}（{{ isEmbedded ? 'Android' : 'Windows' }}）</span>
+              <button class="btn-outline update-check-btn" @click="checkUpdate({verbose:true, force:true})" :disabled="updateChecking">{{ updateChecking ? '检查中…' : '检查更新' }}</button>
+            </div>
+            <div class="set-hint">启动时自动检查更新，每 6 小时再次检查；有新版本会弹窗询问是否更新。</div>
           </template>
 
           <!-- 音源管理 -->
@@ -337,6 +347,11 @@
             <label class="chk"><input type="checkbox" v-model="playCfg.showLyric" @change="saveAllCfg"> 全屏页显示歌词区域</label>
             <label class="chk"><input type="checkbox" v-model="playCfg.showTrans" @change="saveAllCfg"> 外语歌词显示中文译文</label>
             <label class="chk"><input type="checkbox" v-model="playCfg.autoNextOnError" @change="saveAllCfg"> 播放失败时自动跳下一首</label>
+            <template v-if="isElectron">
+              <div class="set-subtitle">桌面歌词</div>
+              <label class="chk"><input type="checkbox" v-model="desktopLyricOn"> 在桌面显示悬浮歌词（可拖动，支持上一曲 / 播放暂停 / 下一曲）</label>
+              <div class="set-hint">桌面歌词窗口会始终置顶显示当前歌词、译文与下一句；也可点击底部播放器上的「词」按钮快速开关。</div>
+            </template>
             <template v-if="isNativeCap">
               <div class="set-subtitle">车载蓝牙歌词</div>
               <label class="chk"><input type="checkbox" v-model="carLyric"> 连接汽车车机时在车机屏显示当前歌词</label>
@@ -392,8 +407,8 @@
             <div class="about-card">
               <div class="about-logo">✦</div>
               <div class="about-name">星河音乐 Xinghe Music</div>
-              <div class="about-ver">v3.3.0 · 合规版</div>
-              <p>合规模式：不内置任何音源，仅支持自行导入合法音源；支持多平台列表导入与搜索、播放断线自动换源续播、自定义音源、本地收藏/历史/下载、版本更新检测。</p>
+              <div class="about-ver">v{{ appVersion }} · 合规版</div>
+              <p>合规模式：不内置任何音源，仅支持自行导入合法音源；支持多平台列表导入、网易云 / QQ 音乐聚合搜索与音乐馆歌单、播放断线自动换源续播、自定义音源、本地收藏/历史/下载、桌面歌词（Windows）与版本更新检测。</p>
               <p class="about-tip">本软件仅供个人学习研究，不存储或提供任何音乐内容；请遵守当地法律法规，尊重版权，支持正版。禁止商业使用、二次分发或对外公开部署。如权利人认为内容侵权，请通过仓库 Issues 联系处理。</p>
               <button class="btn-outline update-check-btn" @click="checkUpdate({verbose:true, force:true})" :disabled="updateChecking">{{ updateChecking ? '检查中…' : '检查更新' }}</button>
             </div>
@@ -423,6 +438,7 @@
           <button class="pc-btn pc-optional" :class="{on:isFav(current)}" @click="toggleFav(current)" title="收藏"><Icon name="heart" :size="18" :fill="isFav(current)"/></button>
         </div>
         <div class="player-actions">
+          <button class="pa-btn dl-btn" v-if="isElectron" :class="{on:desktopLyricOn}" @click="desktopLyricOn=!desktopLyricOn" :title="desktopLyricOn?'关闭桌面歌词':'显示桌面歌词'">词</button>
           <button class="pa-btn" @click="muted=!muted; applyVolume()" :title="muted?'取消静音':'静音'"><Icon :name="muted?'mute':'volume'" :size="17"/></button>
           <div class="vol-wrap"><input type="range" min="0" max="1" step="0.05" v-model.number="volume" @input="applyVolume"></div>
         </div>
@@ -476,6 +492,7 @@
         <button class="fs-play" @click="togglePlay" :title="playing?'暂停':'播放'"><Icon :name="playing?'pause':'play'" :size="30"/></button>
         <button class="fs-ctrl" @click="next" title="下一曲"><Icon name="next" :size="26"/></button>
         <button class="fs-mode-btn" :class="{on:current && isFav(current)}" @click="toggleFav(current)" title="收藏"><Icon name="heart" :size="20" :fill="current && isFav(current)"/></button>
+        <button class="fs-mode-btn dl-btn" v-if="isElectron" :class="{on:desktopLyricOn}" @click="desktopLyricOn=!desktopLyricOn" :title="desktopLyricOn?'关闭桌面歌词':'显示桌面歌词'">词</button>
       </div>
       <div class="fs-volume">
         <button class="fs-vol-btn" @click="muted=!muted; applyVolume()" :title="muted?'取消静音':'静音'"><Icon :name="muted?'mute':'volume'" :size="18"/></button>
@@ -567,7 +584,7 @@
 </div>
 
 <script src="vendor/vue.global.prod.js"></script>
-<script src="embedded-api.js"></script>
-<script src="app.js"></script>
+<script src="embedded-api.js?v=3.4.0"></script>
+<script src="app.js?v=3.4.0"></script>
 </body>
 </html>
