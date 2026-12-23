@@ -1,13 +1,13 @@
 {
-  "latest": "3.4.2",
+  "latest": "3.5.0",
   "minVersion": "3.3.0",
-  "notes": "v3.4.2 修复检查更新缓存问题\n\n• 更新清单请求追加时间戳参数，绕过 GitHub Raw / 加速线路 CDN 旧版本缓存，发版后可及时检测到新版本\n• 包含 v3.4.1：恢复服务端歌词解析，桌面端不再显示「暂无歌词」\n• 移动端不受影响，Android 版本保持 3.4.0\n• 音乐馆多平台歌单（网易云 / QQ音乐 / 汽水音乐）、聚合搜索（网易云 + QQ音乐）、桌面歌词悬浮窗与在线音源脚本均保持不变",
+  "notes": "v3.5.0 桌面歌词升级\n\n• 新布局：左上显示当前歌词（含译文），右下显示下一句；切换歌词时下一句提升到左上，右下继续显示再下一句\n• 支持自定义字号（16–48px，窗口自动增高适配）与主题颜色（跟随主题 / 8 个预设色 / 自定义取色）\n• 设置 → 播放设置 → 桌面歌词 中调整；窗口仍可拖动、边缘缩放并记忆位置\n• 包含 v3.4.2 修复：检查更新防缓存、桌面端歌词恢复\n• 移动端不受影响，Android 版本保持 3.4.0",
   "published": "2026-12-23",
   "windows": {
-    "version": "3.4.2",
-    "url": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.4.2/XingheMusic-3.4.2-win-x64.exe",
-    "portableUrl": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.4.2/XingheMusic-3.4.2-win-x64-portable.zip",
-    "sha256": "8d261fde3943fca96ee970ad0b3d3ae096bfc9a11e6d174baed1734bf4e634c5"
+    "version": "3.5.0",
+    "url": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.5.0/XingheMusic-3.5.0-win-x64.exe",
+    "portableUrl": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.5.0/XingheMusic-3.5.0-win-x64-portable.zip",
+    "sha256": "c9142eb3ea38408494fac44043f4fb8ab8074d5fbc80b32a315c4ed3ad08cf3c"
   },
   "android": {
     "version": "3.4.0",
