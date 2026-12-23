@@ -59,4 +59,3 @@ node server/index.js 8765
 
 - 本项目仅供技术学习与交流，请尊重版权、支持正版。
 - 搜索结果与播放链接来自第三方公开网络，稳定性与音质无法保证。
-> **来源声明**：本仓库 fork 自 [hfhzzdx/xinghe-music](https://github.com/hfhzzdx/xinghe-music)，原作者未声明开源协议，版权归原作者所有。本 
