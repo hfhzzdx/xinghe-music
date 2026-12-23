@@ -103,7 +103,7 @@ async function createWindow() {
     title: '星河音乐',
     autoHideMenuBar: true, // 隐藏默认菜单栏（File/Edit/View/Window/Help）
     webPreferences: {
-      nodeIntegration: false, contextIsolation: true, webSecurity: false,
+      nodeIntegration: false, contextIsolation: true, webSecurity: true,
       // 关闭后台节流：最小化/隐藏到托盘时也保持定时器正常，卡顿后才能自动换源续播
       backgroundThrottling: false,
       preload: path.join(__dirname, 'preload.js')
@@ -114,6 +114,14 @@ async function createWindow() {
   mainWindow.setMenuBarVisibility(false)
   // 同源加载：前端与 API 同一端口，无需 CORS 配置
   mainWindow.loadURL(`http://127.0.0.1:${port}/`)
+  // 导航安全：禁止打开新窗口与跳转到外部站点，只允许本地服务地址
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  mainWindow.webContents.on('will-navigate', (e, url) => {
+    try {
+      const u = new URL(url)
+      if ((u.hostname !== '127.0.0.1' && u.hostname !== 'localhost') || u.protocol !== 'http:') e.preventDefault()
+    } catch (er) { e.preventDefault() }
+  })
   // 关闭窗口时最小化到托盘（可配置），否则退出
   mainWindow.on('close', (e) => {
     const minToTray = loadMinToTray()

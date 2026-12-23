@@ -458,3 +458,16 @@ img{-webkit-user-drag:none}
   .content{padding:10px 10px 78px}
   .topbar{padding:0 8px}
 }
+
+/* 使用声明弹窗与音源安全提示 */
+.legal-mask{position:fixed;inset:0;background:rgba(20,35,28,.55);z-index:300;display:flex;align-items:center;justify-content:center;padding:24px}
+.legal-modal{width:min(520px,100%);max-height:86vh;overflow:auto;background:var(--bg,#fff);color:var(--text,#222);border-radius:18px;padding:26px 26px 22px;box-shadow:0 18px 50px rgba(0,0,0,.25);text-align:left}
+.legal-logo{width:42px;height:42px;border-radius:12px;background:var(--green,#29c07a);color:#fff;display:flex;align-items:center;justify-content:center;font-size:22px;margin-bottom:10px}
+.legal-modal h3{margin:0 0 12px;font-size:17px}
+.legal-body p{margin:0 0 10px;font-size:13px;line-height:1.75;color:var(--text,#333)}
+.legal-body strong{color:var(--green,#1e9e63)}
+.legal-btn{width:100%;margin-top:10px;padding:11px 16px;border-radius:12px;font-size:14px}
+.src-warn{margin:10px 0 0;font-size:12px;line-height:1.65;color:#b4690e;background:rgba(255,170,60,.12);border-radius:8px;padding:8px 10px}
+.theme-dark .legal-modal{background:var(--bg-soft,#1d2420);color:var(--text,#eee)}
+.theme-dark .src-warn{color:#f0b25a;background:rgba(255,170,60,.1)}
+@media (max-width:720px){.legal-mask{padding:16px}.legal-modal{padding:20px 18px 16px}}

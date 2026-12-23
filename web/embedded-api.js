@@ -7,7 +7,7 @@
 (function (global) {
   'use strict'
 
-  const VERSION = '3.2.2'
+  const VERSION = '3.2.3'
   const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'
   const UA_MOBILE = 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36'
 
@@ -1024,12 +1024,23 @@
     }
   }
 
+  // 只允许公网 http/https 地址（拒绝本机/内网字面地址，降低脚本滥用风险）
+  function lxSafeUrl(raw) {
+    let u; try { u = new URL(String(raw || '')) } catch (e) { throw new Error('非法URL') }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('仅允许 http/https 地址')
+    const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, '')
+    if (!h || h === 'localhost' || /\.(local|internal)$/.test(h)) throw new Error('不允许访问本机或内网地址')
+    if (/^(127\.|10\.|0\.0\.0\.0$|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(h) || h === '::1' || h === '::' || /^f[cd]/i.test(h) || /^fe[89ab]/i.test(h)) throw new Error('不允许访问本机或内网地址')
+    return u.toString()
+  }
   function lxRequest(url, options, cb) {
     if (typeof options === 'function') { cb = options; options = {} }
     const o = options || {}
     // 回调由第三方脚本提供，内部异常只记录不外抛（避免未处理拒绝或重复回调）
     const safeCb = (err, resp) => { try { cb(err, resp) } catch (e) { try { console.warn('[星河内嵌] 自定义源回调异常', e && e.message) } catch (_) {} } }
-    fetchText(url, {
+    let safeUrl
+    try { safeUrl = lxSafeUrl(url) } catch (e) { setTimeout(() => safeCb(e), 0); return }
+    fetchText(safeUrl, {
       method: o.method || (o.body ? 'POST' : 'GET'),
       headers: o.headers || {},
       body: typeof o.body === 'string' ? o.body : (o.body != null ? JSON.stringify(o.body) : undefined),
@@ -1041,7 +1052,19 @@
     )
   }
 
+  // 拒绝明显越权的系统访问写法（正常音源只需要 lx 接口）
+  const UNSAFE_SOURCE_RE = /\brequire\s*\(|\bprocess\s*\.|\bchild_process\b|node:fs|node:child_process|\bimport\s*\(/
+  function checkSourceCode(code) {
+    const src = String(code || '')
+    if (!src.trim()) throw new Error('音源代码为空')
+    const bytes = (typeof TextEncoder !== 'undefined') ? new TextEncoder().encode(src).length : src.length
+    if (bytes > 1536 * 1024) throw new Error('音源脚本过大（上限 1.5MB）')
+    if (UNSAFE_SOURCE_RE.test(src)) throw new Error('音源脚本包含被禁止的系统调用')
+    return src
+  }
+  const SAFE_GLOBAL_KEYS = ['setTimeout','clearTimeout','setInterval','clearInterval','queueMicrotask','URL','URLSearchParams','encodeURIComponent','decodeURIComponent','encodeURI','decodeURI','JSON','Math','Date','RegExp','Promise','TextEncoder','TextDecoder','atob','btoa','crypto','Uint8Array','ArrayBuffer','DataView','Int8Array','Uint16Array','Int16Array','Uint32Array','Int32Array','Float32Array','Float64Array','Map','Set','WeakMap','WeakSet','Symbol','Reflect','Proxy','Object','Array','String','Number','Boolean','Error','TypeError','RangeError','parseInt','parseFloat','isNaN','isFinite']
   function loadSourceCode(id, code, label, builtin) {
+    code = checkSourceCode(code)
     const handlers = {}
     let inited = null
     const lx = {
@@ -1052,19 +1075,34 @@
       utils: lxUtils, env: 'desktop', version: '2.0.0',
       currentScriptInfo: { name: label || '', rawScript: code }
     }
-    const hadLx = ('lx' in global)
-    const prevLx = global.lx
-    global.lx = lx
+    // 受限的脚本运行环境：只暴露 lx 与基础内置对象，屏蔽 DOM / 本地存储 / 原生网络接口
+    const store = {}
+    const safeGlobal = new Proxy(store, {
+      get(t, k) {
+        if (k === 'lx') return lx
+        if (k === 'globalThis' || k === 'window' || k === 'self') return safeGlobal
+        if (k === 'console') return console
+        if (k in t) return t[k]
+        if (SAFE_GLOBAL_KEYS.indexOf(k) >= 0) { try { return global[k] } catch (e) { return undefined } }
+        return undefined
+      },
+      set(t, k, v) { t[k] = v; return true },
+      has(t, k) { return k === 'lx' || (k in t) },
+      deleteProperty(t, k) { delete t[k]; return true }
+    })
+    const safeFetch = (input, init) => {
+      const raw = typeof input === 'string' ? input : (input && input.url) || ''
+      const u = lxSafeUrl(raw)
+      return fetch(u, init)
+    }
     try {
       // 落雪音源脚本通常从 globalThis.lx 解构 on/send/request
-      const runner = new Function('lx', code)
-      runner.call(global, lx)
+      const runner = new Function('lx', 'globalThis', 'window', 'self', 'fetch', 'XMLHttpRequest', 'document', 'localStorage', 'sessionStorage', 'indexedDB', 'navigator', 'location', code)
+      runner.call(safeGlobal, lx, safeGlobal, safeGlobal, safeGlobal, safeFetch, undefined, undefined, undefined, undefined, undefined, undefined, undefined)
     } catch (e) {
       console.error('[星河内嵌] 自定义音源执行失败', e)
-      try { if (hadLx) global.lx = prevLx; else delete global.lx } catch (e2) {}
       throw new Error('音源脚本执行失败: ' + (e && e.message ? e.message : e))
     }
-    // 保留 lx 全局引用，兼容在异步回调中访问 globalThis.lx 的脚本
     const meta = headerMeta(code)
     const rec = {
       id, code, label: label || id, lx, builtin: !!builtin,

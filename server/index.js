@@ -13,9 +13,12 @@ const path = require('path')
 const vm = require('vm')
 const nodeCrypto = require('crypto')
 const nodeZlib = require('zlib')
+const dns = require('dns')
+const net = require('net')
 
 const PORT = Number(process.argv[2] || process.env.XINGHE_PORT || 8765)
-const HOST = process.env.XINGHE_HOST || '0.0.0.0'
+// 默认只监听本机回环地址，避免被直接暴露到公网/局域网；确有需要时用环境变量 XINGHE_HOST 显式指定
+const HOST = process.env.XINGHE_HOST || '127.0.0.1'
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'
 const UA_MOBILE = 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36'
 const DATA_DIR = process.env.XINGHE_DATA_DIR || path.join(__dirname, 'data')
@@ -34,10 +37,8 @@ process.on('uncaughtException', (e) => {
 function send(res, code, data, type) {
   res.writeHead(code, {
     'Content-Type': (type || 'application/json') + '; charset=utf-8',
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Headers': '*',
-    'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS',
-    'Cache-Control': 'no-cache'
+    'Cache-Control': 'no-cache',
+    'X-Content-Type-Options': 'nosniff'
   })
   res.end(typeof data === 'string' || Buffer.isBuffer(data) ? data : JSON.stringify(data))
 }
@@ -56,6 +57,7 @@ async function fetchText(url, opts = {}) {
       signal: ctrl.signal
     })
     const buf = Buffer.from(await r.arrayBuffer())
+    if (opts.maxBytes && buf.length > opts.maxBytes) throw new Error('响应内容过大')
     return { status: r.status, headers: r.headers, url: r.url, text: () => buf.toString('utf8'), buffer: () => buf }
   } finally { clearTimeout(timer) }
 }
@@ -63,6 +65,70 @@ async function fetchJson(url, opts) {
   const r = await fetchText(url, opts)
   const t = r.text()
   try { return JSON.parse(t) } catch (e) { throw new Error('响应非JSON: ' + t.slice(0, 80)) }
+}
+
+// ---------------- 安全工具（SSRF 防护 / 请求体限制） ----------------
+const MAX_BODY_BYTES = 2 * 1024 * 1024
+const MAX_SCRIPT_BYTES = 1.5 * 1024 * 1024
+const dnsCache = new Map()
+
+function readBody(req, maxBytes) {
+  maxBytes = maxBytes || MAX_BODY_BYTES
+  return new Promise((resolve, reject) => {
+    const chunks = []; let size = 0; let done = false
+    req.on('data', c => {
+      if (done) return
+      size += c.length
+      if (size > maxBytes) {
+        done = true; reject(new Error('请求内容过大'))
+        try { req.destroy() } catch (e) {}
+        return
+      }
+      chunks.push(c)
+    })
+    req.on('end', () => { if (!done) { done = true; resolve(Buffer.concat(chunks).toString('utf8')) } })
+    req.on('error', e => { if (!done) { done = true; reject(e) } })
+  })
+}
+
+function isPrivateIP(ip) {
+  const s = String(ip || '').toLowerCase()
+  if (!s) return true
+  if (s.startsWith('::ffff:')) return isPrivateIP(s.slice(7))
+  if (net.isIPv4(s)) {
+    const p = s.split('.').map(Number)
+    return p[0] === 0 || p[0] === 10 || p[0] === 127 || p[0] >= 224 ||
+      (p[0] === 169 && p[1] === 254) ||
+      (p[0] === 172 && p[1] >= 16 && p[1] <= 31) ||
+      (p[0] === 192 && p[1] === 168) ||
+      (p[0] === 100 && p[1] >= 64 && p[1] <= 127)
+  }
+  if (net.isIPv6(s)) return s === '::1' || s === '::' || /^f[cd]/.test(s) || /^fe[89ab]/.test(s)
+  return true
+}
+
+// 只允许访问公网 http/https 地址，拒绝本机/内网/保留地址（防 SSRF 与本地服务被滥用）
+async function assertPublicUrl(raw) {
+  let u
+  try { u = new URL(String(raw || '')) } catch (e) { throw new Error('非法URL') }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('仅允许 http/https 地址')
+  const host = u.hostname.replace(/^\[|\]$/g, '').toLowerCase()
+  if (!host || host === 'localhost' || /\.(local|internal)$/.test(host)) throw new Error('不允许访问本机或内网地址')
+  if (net.isIP(host)) {
+    if (isPrivateIP(host)) throw new Error('不允许访问本机或内网地址')
+    return u.toString()
+  }
+  const now = Date.now()
+  const hit = dnsCache.get(host)
+  let addrs
+  if (hit && hit.exp > now) addrs = hit.addrs
+  else {
+    try { addrs = (await dns.promises.lookup(host, { all: true })).map(x => x.address) }
+    catch (e) { throw new Error('域名解析失败: ' + host) }
+    dnsCache.set(host, { addrs, exp: now + 5 * 60 * 1000 })
+  }
+  if (!addrs.length || addrs.some(isPrivateIP)) throw new Error('不允许访问本机或内网地址')
+  return u.toString()
 }
 
 // ---------------- 歌单分享链接解析 ----------------
@@ -731,7 +797,17 @@ function headersToObject(h) {
   return o
 }
 
+// 拒绝明显越权的系统调用（正常落雪协议音源只需要 lx 接口，不会访问文件/进程/模块加载）
+const UNSAFE_SCRIPT_RE = /\brequire\s*\(|\bprocess\s*\.|\bchild_process\b|node:fs|node:child_process|\bimport\s*\(/
+function checkSourceCode(code) {
+  const src = String(code || '')
+  if (!src.trim()) throw new Error('音源代码为空')
+  if (Buffer.byteLength(src, 'utf8') > MAX_SCRIPT_BYTES) throw new Error('音源脚本过大（上限 1.5MB）')
+  if (UNSAFE_SCRIPT_RE.test(src)) throw new Error('音源脚本包含被禁止的系统调用')
+  return src
+}
 function loadSourceCode(id, code, label, builtin) {
+  code = checkSourceCode(code)
   const handlers = {}
   let inited = null
   const lxUtils = {
@@ -770,7 +846,7 @@ function loadSourceCode(id, code, label, builtin) {
     setTimeout, clearTimeout, setInterval, clearInterval, setImmediate, queueMicrotask,
     URL, URLSearchParams, encodeURIComponent, decodeURIComponent, encodeURI, decodeURI,
     JSON, Math, Date, RegExp, Promise, Buffer, String, Number, Boolean, Array, Object, Error, TypeError, parseInt, parseFloat, isNaN, isFinite,
-    AbortController, fetch, TextEncoder, TextDecoder,
+    TextEncoder, TextDecoder,
     btoa: (s) => Buffer.from(String(s), 'binary').toString('base64'),
     atob: (s) => Buffer.from(String(s), 'base64').toString('binary'),
     crypto: globalThis.crypto
@@ -782,14 +858,15 @@ function loadSourceCode(id, code, label, builtin) {
       if (typeof options === 'function') { cb = options; options = {} }
       const o = options || {}
       // 回调由第三方脚本提供，内部抛错不能让它变成未处理拒绝（Node 18 会直接杀掉整个服务）
-      const safeCb = (err, resp) => { try { cb(err, resp) } catch (e) { console.error('[自定义源回调异常]', (e && e.message) || e) } }
-      fetchText(url, {
+      const safeCb = (err, resp) => { if (typeof cb === 'function') { try { cb(err, resp) } catch (e) { console.error('[自定义源回调异常]', (e && e.message) || e) } } }
+      assertPublicUrl(url).then(safeUrl => fetchText(safeUrl, {
         method: o.method || (o.body ? 'POST' : 'GET'),
         headers: o.headers || {},
         body: typeof o.body === 'string' ? o.body : (o.body != null ? JSON.stringify(o.body) : undefined),
-        timeout: o.timeout || 10000,
-        mobile: !!o.mobile
-      }).then(
+        timeout: Math.min(Number(o.timeout) || 10000, 30000),
+        mobile: !!o.mobile,
+        maxBytes: 8 * 1024 * 1024
+      })).then(
         r => safeCb(null, { statusCode: r.status, headers: headersToObject(r.headers), body: r.text(), url: r.url || url }),
         e => safeCb(e)
       )
@@ -800,7 +877,8 @@ function loadSourceCode(id, code, label, builtin) {
     // 部分脚本会校验脚本原文完整性（如墨澜聚合），把原文喂给它
     currentScriptInfo: { name: label || '', rawScript: code }
   }
-  vm.createContext(sandbox)
+  // 禁用 eval / new Function / WebAssembly 编译，降低脚本逃逸风险
+  vm.createContext(sandbox, { codeGeneration: { strings: false, wasm: false } })
   vm.runInContext(code, sandbox, { timeout: 8000 })
   const meta = headerMeta(code)
   const rec = {
@@ -937,7 +1015,7 @@ const server = http.createServer(async (req, res) => {
   const q = u.searchParams
 
   try {
-    if (p === '/api/health') return ok(res, { status: 'ok', version: '3.2.2', time: Date.now(), customSources: sourceStore.size })
+    if (p === '/api/health') return ok(res, { status: 'ok', version: '3.2.3', time: Date.now(), customSources: sourceStore.size })
 
     if (p === '/api/share') return ok(res, await parseShare(q.get('url') || q.get('text')))
 
@@ -984,18 +1062,18 @@ const server = http.createServer(async (req, res) => {
 
     // ---------- 自定义音源管理 ----------
     if (p === '/api/source/fetch') {
-      const target = q.get('url')
-      if (!target || !/^https?:\/\//i.test(target)) throw new Error('非法URL')
-      const r = await fetchText(target, { timeout: 15000 })
+      const target = await assertPublicUrl(q.get('url'))
+      const r = await fetchText(target, { timeout: 15000, maxBytes: MAX_SCRIPT_BYTES })
       return ok(res, { code: r.status, url: r.url, text: r.text() })
     }
     if (p === '/api/source/list') {
       return ok(res, [...sourceStore.values()].map(s => ({ id: s.id, name: s.name, version: s.version, platforms: s.platforms, builtin: !!s.builtin, enabled: s.enabled !== false })))
     }
     if (p === '/api/source/register' && req.method === 'POST') {
-      const chunks = []; for await (const c of req) chunks.push(c)
-      const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-      if (!body.code || !body.code.trim()) throw new Error('音源代码为空')
+      const body = JSON.parse(await readBody(req))
+      if (!body.code || !String(body.code).trim()) throw new Error('音源代码为空')
+      const customCount = [...sourceStore.values()].filter(x => !x.builtin).length
+      if (customCount >= 30) throw new Error('自定义音源数量已达上限（30 个）')
       const id = String(body.id || ('custom_' + Date.now()))
       const rec = loadSourceCode(id, body.code, body.label || body.name || id)
       rec.enabled = body.enabled !== false
@@ -1007,8 +1085,7 @@ const server = http.createServer(async (req, res) => {
       return ok(res, { id: rec.id, name: rec.name, version: rec.version, platforms: rec.platforms, enabled: rec.enabled })
     }
     if (p === '/api/source/toggle' && req.method === 'POST') {
-      const chunks = []; for await (const c of req) chunks.push(c)
-      const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+      const body = JSON.parse(await readBody(req, 16 * 1024))
       const rec = sourceStore.get(String(body.id))
       if (!rec) throw new Error('音源不存在')
       rec.enabled = body.enabled !== false
@@ -1016,8 +1093,7 @@ const server = http.createServer(async (req, res) => {
       return ok(res, { id: rec.id, enabled: rec.enabled })
     }
     if (p === '/api/source/remove' && req.method === 'POST') {
-      const chunks = []; for await (const c of req) chunks.push(c)
-      const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+      const body = JSON.parse(await readBody(req, 16 * 1024))
       const rec = sourceStore.get(String(body.id))
       if (rec && rec.builtin) throw new Error('内置音源不可删除，可关闭启用')
       sourceStore.delete(String(body.id)); persistSources()
@@ -1026,12 +1102,11 @@ const server = http.createServer(async (req, res) => {
 
     // 图片代理（解决封面跨域）
     if (p === '/api/img') {
-      const target = q.get('url')
-      if (!target || !/^https?:\/\//i.test(target)) throw new Error('非法图片URL')
-      const r = await fetchText(target, { timeout: 10000 })
+      const target = await assertPublicUrl(q.get('url'))
+      const r = await fetchText(target, { timeout: 10000, maxBytes: 6 * 1024 * 1024 })
       res.writeHead(200, {
         'Content-Type': r.headers.get('content-type') || 'image/jpeg',
-        'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=86400'
+        'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'public, max-age=86400'
       })
       return res.end(r.buffer())
     }
@@ -1068,7 +1143,7 @@ const server = http.createServer(async (req, res) => {
     rel = decodeURIComponent(rel).replace(/^\/+/, '')
     const safePath = path.normalize(rel).replace(/^(\.\.[/\\])+/, '')
     const file = path.join(webDir, safePath)
-    if (file.startsWith(webDir) && fs.existsSync(file) && fs.statSync(file).isFile()) {
+    if ((file === webDir || file.startsWith(webDir + path.sep)) && fs.existsSync(file) && fs.statSync(file).isFile()) {
       const ext = path.extname(file).toLowerCase()
       const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
         '.js': 'application/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8',

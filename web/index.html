@@ -322,6 +322,7 @@
                 <input type="file" ref="sourceFileInput" accept=".js,text/javascript,application/javascript" style="display:none" @change="onSourceFile">
               </div>
               <p class="hint-sub" v-if="sourceMsg" :class="{err:sourceErr}">{{ sourceMsg }}</p>
+              <p class="src-warn">提示：自定义音源脚本会以脚本形式执行并可发起网络请求（已限制本机与内网地址），请仅导入可信来源；禁止用于商业用途或对外提供服务。</p>
             </div>
           </template>
 
@@ -388,9 +389,9 @@
             <div class="about-card">
               <div class="about-logo">✦</div>
               <div class="about-name">星河音乐 Xinghe Music</div>
-              <div class="about-ver">v3.2.2 · 跨平台音乐客户端</div>
+              <div class="about-ver">v3.2.3 · 跨平台音乐客户端</div>
               <p>支持多平台列表导入与搜索、可配置音源（多选）、播放断线自动换源续播、自定义音源、本地收藏/历史/下载。参考落雪音乐客户端架构设计。</p>
-              <p class="about-tip">仅供个人学习研究，请尊重音乐版权，支持正版。</p>
+              <p class="about-tip">本软件仅供个人学习研究，不存储或提供任何音乐内容；请遵守当地法律法规，尊重版权，支持正版。禁止商业使用、二次分发或对外公开部署。如权利人认为内容侵权，请通过仓库 Issues 联系处理。</p>
             </div>
           </template>
         </div>
@@ -515,6 +516,21 @@
         <button class="btn-outline" @click="showImportModal=false">取消</button>
       </div>
       <p class="hint-sub" v-if="importMsg" :class="{err:importErr}">{{ importMsg }}</p>
+    </div>
+  </div>
+
+  <!-- 首次启动：版权与使用声明 -->
+  <div class="legal-mask" v-if="showLegal">
+    <div class="legal-modal">
+      <div class="legal-logo">✦</div>
+      <h3>使用前请阅读</h3>
+      <div class="legal-body">
+        <p>星河音乐仅用于个人学习、研究与技术交流，<strong>禁止商业使用、二次分发或对外公开部署/提供服务</strong>。</p>
+        <p>本软件不存储、不提供任何音乐内容；搜索、歌词与播放链接均来自第三方公开网络接口，版权归原权利人所有。请遵守当地法律法规，尊重版权，支持正版。</p>
+        <p>自定义音源脚本会在本机执行并可访问网络（已限制本机与内网地址），请仅导入可信来源；由此产生的风险由使用者自行承担。</p>
+        <p>如权利人认为本项目侵犯您的合法权益，请通过项目仓库 Issues 联系，我们将在核实后尽快处理。</p>
+      </div>
+      <button class="btn-green legal-btn" @click="acceptLegal">我已阅读并同意，继续使用</button>
     </div>
   </div>
 

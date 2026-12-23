@@ -87,6 +87,7 @@ const app = createApp({
     const shareUrl = ref(''); const importMsg = ref(''); const importErr = ref(false)
     const importing = ref(false); const showImportModal = ref(false)
     const toast = ref(''); let toastTimer
+    const showLegal = ref(false)
 
     // 音乐馆
     const hallSort = ref('hot'); const hallCat = ref('全部')
@@ -649,8 +650,13 @@ const app = createApp({
       }catch(e){srcMsg('导入失败：'+e.message,true)}
       finally{srcImporting.value=false}
     }
+    function confirmSourceRisk(){
+      try{ return window.confirm('自定义音源脚本会在本机执行并可发起网络请求，请仅导入你信任的来源。继续吗？') }
+      catch(e){ return true }
+    }
     async function importSourceUrl(){
       const u=sourceUrl.value.trim(); if(!u){srcMsg('请输入在线音源URL',true);return}
+      if(!confirmSourceRisk()) return
       srcImporting.value=true;srcMsg('正在获取在线音源…')
       try{
         const d=await api('/api/source/fetch',{url:u})
@@ -661,6 +667,7 @@ const app = createApp({
     }
     function onSourceFile(e){
       const f=e.target.files[0]; if(!f)return
+      if(!confirmSourceRisk()){ e.target.value=''; return }
       const reader=new FileReader()
       reader.onload=()=>registerSource(reader.result,f.name.replace(/\.js$/i,''))
       reader.readAsText(f)
@@ -1193,7 +1200,15 @@ const app = createApp({
     watch(bgImage, v => saveLS('bgImage',v))
     watch(playMode, v => { modeIdx.value = v })
 
+    function acceptLegal(){
+      showLegal.value=false
+      saveLS('legalAccepted', true)
+      showToast('请仅用于个人学习研究，尊重版权，支持正版')
+    }
+
     onMounted(()=>{
+      // 首次启动展示版权与使用声明（需用户确认）
+      if(!loadLS('legalAccepted', false)) showLegal.value=true
       const saved=loadLS('server','')
       if(saved)serverUrl.value=saved
       applyTheme();checkServer()
@@ -1228,7 +1243,7 @@ const app = createApp({
       downloads, dlFilter, filteredDownloads, downloadDir, androidDlName, refreshDownloadDir, chooseDownloadDir, resetDownloadDir, openDownloadDir, retryDownload, downloadAll,
       settingGroups, curSetting, builtinSources, onBuiltinSourceChange, themes, theme, curThemeLabel, showAnim, minToTray, quality, dlQuality,
       playMode, playCfg, qualityCfg, qualityLabel, customSources, sourceUrl, sourceMsg, sourceErr, srcImporting, carLyric,
-      importSourceUrl, onSourceFile, toggleSource, removeSource,
+      showLegal, acceptLegal, importSourceUrl, onSourceFile, toggleSource, removeSource,
       bgImage, bgUrl, bgStyle, pickBgFile, onBgFile, applyBgUrl, clearBg, bgFileInput, sourceFileInput, pickSourceFile,
       serverUrl, serverOk, isElectron, isEmbedded, isNativeCap, isTouch, androidDlName,
       current, queue, playing, curTime, duration, progress, volume, muted, seekVal, showFull, resolvedQuality, buffering, bufferingText,
