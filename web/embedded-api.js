@@ -7,7 +7,7 @@
 (function (global) {
   'use strict'
 
-  const VERSION = '3.2.1'
+  const VERSION = '3.2.2'
   const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'
   const UA_MOBILE = 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36'
 
@@ -207,23 +207,38 @@
     const isWeb = t && (Array.isArray(t.artists) || (t.album && typeof t.album === 'object'))
     return isWeb ? mapWySong(t) : mapWyCloudSong(t)
   }
+  // 被限流/异常的端点临时跳过 2 分钟，避免每次搜索都卡在失效接口上
+  const wySearchBadUntil = {}
   async function wySearchRaw(keyword, limit, type, offset) {
     const q = `s=${encodeURIComponent(keyword)}&type=${type}&offset=${offset || 0}&total=true&limit=${limit}`
     const headers = { 'Referer': 'https://music.163.com/' }
     const key = type === 1000 ? 'playlists' : 'songs'
+    const eps = [
+      ['web', `https://music.163.com/api/search/get/web?${q}`],
+      ['cloud', `https://music.163.com/api/cloudsearch/pc?${q}`],
+      ['get', `https://music.163.com/api/search/get?${q}`]
+    ]
     let lastErr = null
-    for (const url of [
-      `https://music.163.com/api/search/get/web?${q}`,
-      `https://music.163.com/api/cloudsearch/pc?${q}`
-    ]) {
+    for (const [name, url] of eps) {
+      if (wySearchBadUntil[name] && Date.now() < wySearchBadUntil[name]) continue
       try {
-        const d = await fetchJson(url, { headers, timeout: 6500 })
+        const d = await fetchJson(url, { headers, timeout: 6000 })
+        const blocked = d && (Number(d.code) === 405 || d.code === -460 || d.code === -462 || /操作频繁|Cheating/i.test(String(d.message || d.msg || '')))
+        if (blocked) {
+          wySearchBadUntil[name] = Date.now() + 120000
+          lastErr = new Error(String(d.message || d.msg || '搜索接口受限'))
+          continue
+        }
         const r = d && d.result
         if (r && Array.isArray(r[key])) return { r, key }
+        wySearchBadUntil[name] = Date.now() + 60000
         lastErr = new Error((d && d.message) || ('返回异常 code=' + (d && d.code)))
-      } catch (e) { lastErr = e }
+      } catch (e) {
+        wySearchBadUntil[name] = Date.now() + 60000
+        lastErr = e
+      }
     }
-    throw lastErr || new Error('网易搜索失败')
+    throw lastErr || new Error('网易搜索暂不可用')
   }
   // QQ 音乐搜索兜底（网易接口被限流/校验时保证搜索可用）
   async function qqSearchSongs(keyword, limit) {
