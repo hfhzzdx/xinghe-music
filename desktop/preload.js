@@ -1,6 +1,7 @@
 /* Electron 预加载：安全暴露有限的桌面能力给前端 */
 const { contextBridge, ipcRenderer } = require('electron')
 
+let preloadUpdateHandler = null
 contextBridge.exposeInMainWorld('desktopAPI', {
   isElectron: true,
   setPref: (pref) => ipcRenderer.send('set-pref', pref),
@@ -11,5 +12,14 @@ contextBridge.exposeInMainWorld('desktopAPI', {
   saveDownload: (task) => ipcRenderer.invoke('save-download', task),
   storeGetAll: () => ipcRenderer.sendSync('store-get-all'),
   storeSet: (key, value) => ipcRenderer.send('store-set', key, value),
-  setPlaying: (playing) => ipcRenderer.send('set-playing', !!playing)
+  setPlaying: (playing) => ipcRenderer.send('set-playing', !!playing),
+  installUpdate: (opts) => ipcRenderer.invoke('install-update', opts),
+  onUpdateProgress: (cb) => {
+    if (preloadUpdateHandler) ipcRenderer.removeListener('update-progress', preloadUpdateHandler)
+    preloadUpdateHandler = (_e, p) => { try { cb(p) } catch (e) {} }
+    ipcRenderer.on('update-progress', preloadUpdateHandler)
+  },
+  offUpdateProgress: () => {
+    if (preloadUpdateHandler) { ipcRenderer.removeListener('update-progress', preloadUpdateHandler); preloadUpdateHandler = null }
+  }
 })

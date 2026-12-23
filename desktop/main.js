@@ -203,6 +203,98 @@ ipcMain.on('set-playing', (e, playing) => {
   } catch (er) { /* 忽略 */ }
 })
 
+// ---------- 应用内更新（下载更新包 → 校验 sha256 → 启动安装程序） ----------
+function isAllowedUpdateUrl(raw) {
+  try {
+    const u = new URL(String(raw || ''))
+    if (u.protocol !== 'https:') return false
+    const allowed = ['github.com', 'objects.githubusercontent.com', 'raw.githubusercontent.com']
+    const host = u.hostname.toLowerCase()
+    if (allowed.indexOf(host) >= 0) return true
+    if (host === 'gh-proxy.org') {
+      const rest = u.pathname.replace(/^\/+/, '') + (u.search || '')
+      try {
+        const inner = new URL(rest)
+        return inner.protocol === 'https:' && allowed.indexOf(inner.hostname.toLowerCase()) >= 0
+      } catch (e) { return false }
+    }
+    return false
+  } catch (e) { return false }
+}
+
+function downloadUpdateFile(url, dest, onProgress, redirects) {
+  redirects = redirects == null ? 6 : redirects
+  return new Promise((resolve, reject) => {
+    const mod = url.indexOf('https:') === 0 ? require('https') : require('http')
+    const req = mod.get(url, { headers: { 'User-Agent': 'XingheMusic-Updater/1.0', 'Accept': '*/*' } }, (res) => {
+      const code = res.statusCode || 0
+      if (code >= 300 && code < 400 && res.headers.location && redirects > 0) {
+        res.resume()
+        let nextUrl
+        try { nextUrl = new URL(res.headers.location, url).toString() } catch (e) { reject(new Error('更新地址无效')); return }
+        resolve(downloadUpdateFile(nextUrl, dest, onProgress, redirects - 1))
+        return
+      }
+      if (code !== 200) { res.resume(); reject(new Error('下载失败（HTTP ' + code + '）')); return }
+      const total = Number(res.headers['content-length']) || 0
+      let got = 0, done = false
+      const hash = require('crypto').createHash('sha256')
+      const out = fs.createWriteStream(dest)
+      const fail = (err) => {
+        if (done) return
+        done = true
+        try { out.destroy() } catch (e) {}
+        reject(err)
+      }
+      res.on('data', (chunk) => {
+        got += chunk.length
+        if (got > 500 * 1024 * 1024) { try { req.destroy() } catch (e) {}; fail(new Error('更新包过大')); return }
+        hash.update(chunk)
+        if (total && onProgress) onProgress(Math.min(99, Math.round(got / total * 100)))
+      })
+      res.on('error', fail)
+      out.on('error', fail)
+      out.on('finish', () => {
+        if (done) return
+        done = true
+        out.close(() => resolve({ sha256: hash.digest('hex'), size: got }))
+      })
+      res.pipe(out)
+    })
+    req.on('error', reject)
+    req.setTimeout(300000, () => { try { req.destroy(new Error('下载超时')) } catch (e) {} })
+  })
+}
+
+ipcMain.handle('install-update', async (e, opts) => {
+  try {
+    const url = String((opts && opts.url) || '')
+    if (!isAllowedUpdateUrl(url)) return { ok: false, error: '拒绝不受信任的更新地址' }
+    const tmpDir = path.join(app.getPath('temp'), 'xinghe-update')
+    fs.mkdirSync(tmpDir, { recursive: true })
+    const rawName = String((opts && opts.filename) || 'XingheMusic-update.exe')
+    const dest = path.join(tmpDir, rawName.replace(/[^A-Za-z0-9._-]/g, '_'))
+    try { if (fs.existsSync(dest)) fs.unlinkSync(dest) } catch (er) {}
+    const sendProgress = (pct) => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('update-progress', pct)
+    }
+    sendProgress(0)
+    const meta = await downloadUpdateFile(url, dest, sendProgress)
+    const expect = String((opts && opts.sha256) || '').trim().toLowerCase()
+    if (expect && meta.sha256.toLowerCase() !== expect) {
+      try { fs.unlinkSync(dest) } catch (er) {}
+      return { ok: false, error: '更新包校验失败（sha256 不匹配）' }
+    }
+    sendProgress(100)
+    const child = spawn(dest, [], { detached: true, stdio: 'ignore' })
+    child.unref()
+    setTimeout(() => { try { app.isQuitting = true; app.quit() } catch (er) {} }, 1500)
+    return { ok: true, sha256: meta.sha256, size: meta.size }
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || '下载更新失败' }
+  }
+})
+
 // 接收前端偏好设置（最小化到托盘等）
 ipcMain.on('set-pref', (e, pref) => {
   try {

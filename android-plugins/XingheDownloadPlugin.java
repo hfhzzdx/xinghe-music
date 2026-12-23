@@ -121,6 +121,25 @@ public class XingheDownloadPlugin extends Plugin {
         call.resolve(ret);
     }
 
+    @PluginMethod
+    public void openUrl(PluginCall call) {
+        String urlStr = call.getString("url");
+        if (urlStr == null || urlStr.trim().isEmpty()) {
+            call.reject("缺少链接");
+            return;
+        }
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(urlStr.trim()));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("无法打开链接: " + e.getMessage());
+        }
+    }
+
     private String displayName(Uri treeUri) {
         try {
             String docId = DocumentsContract.getTreeDocumentId(treeUri);

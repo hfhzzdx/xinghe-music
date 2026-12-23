@@ -1,6 +1,13 @@
 /* 星河音乐 · 前端逻辑（Vue 3）· 落雪风格 */
 const { createApp, ref, computed, onMounted, watch, nextTick } = Vue
 
+// 版本号（发布新版本时与 package.json / 服务端 / 内嵌引擎同步修改）
+const APP_VERSION = '3.3.0'
+// 合规模式：不内置任何音源（含第三方聚合脚本与内置直连源），仅允许用户自行导入合法音源
+const COMPLIANCE_MODE = true
+const UPDATE_MANIFEST_URL = 'https://raw.githubusercontent.com/hfhzzdx/xinghe-music/main/update.json'
+const GH_PROXY_PREFIX = 'https://gh-proxy.org/'
+
 // ---------- SVG 图标组件（替代 emoji，避免 Windows 下变蓝底方块） ----------
 const ICONS = {
   play: [{ d: 'M8 5.2v13.6L19 12z', fill: true }],
@@ -88,6 +95,16 @@ const app = createApp({
     const importing = ref(false); const showImportModal = ref(false)
     const toast = ref(''); let toastTimer
     const showLegal = ref(false)
+    const complianceMode = COMPLIANCE_MODE
+    // 版本更新状态
+    const showUpdate = ref(false)
+    const updateInfo = ref(null)
+    const updateChecking = ref(false)
+    const updateDownloading = ref(false)
+    const updateProgress = ref(0)
+    const updateError = ref('')
+    let updateDismissedVersion = ''
+    let updateProgressUnsub = null
 
     // 音乐馆
     const hallSort = ref('hot'); const hallCat = ref('全部')
@@ -178,7 +195,8 @@ const app = createApp({
     const settingGroups = computed(() => isEmbedded ? allSettingGroups.filter(g => g.key !== 'g3') : allSettingGroups)
     const curSetting = ref('basic')
     const srcPrefs = ref(loadLS('srcPrefs', {}))
-    const builtinSources = ref([
+    // 合规模式：内置音源列表为空（仅允许自行导入的合法音源）
+    const builtinSources = ref(COMPLIANCE_MODE ? [] : [
       { key: 'qq', name: 'QQ 音乐 · 官方直链', desc: 'QQ 官方接口解析，仅免费曲目可用；按歌曲 ID 精准对应原曲', enabled: srcPrefs.value.qq !== false },
       { key: 'wy', name: '网易云音乐 · 直连 / 精确匹配', desc: '网易云免费曲目直连；其他列表按歌名 + 歌手 + 时长精确匹配原曲', enabled: srcPrefs.value.wy !== false },
       { key: 'kw', name: '溯音酷我 · 全平台兜底', desc: '第三方接口按歌名 + 歌手 + 时长校验原曲，支持 FLAC / 320K / 128K', enabled: srcPrefs.value.kw !== false }
@@ -200,7 +218,7 @@ const app = createApp({
     }
     function buildUseList(){
       const list = []
-      builtinSources.value.forEach(s => { if(s.enabled) list.push(s.key) })
+      if(!COMPLIANCE_MODE) builtinSources.value.forEach(s => { if(s.enabled) list.push(s.key) })
       customSources.value.forEach(s => { if(s.enabled) list.push('custom:' + s.id) })
       return list
     }
@@ -674,7 +692,7 @@ const app = createApp({
       e.target.value=''
     }
     async function toggleSource(s, e){
-      if(!s.enabled && !hasAnySourceEnabled()){
+      if(!COMPLIANCE_MODE && !s.enabled && !hasAnySourceEnabled()){
         s.enabled = true
         if(e && e.target) e.target.checked = true
         showToast('至少保留一个启用的音源')
@@ -732,7 +750,7 @@ const app = createApp({
     }
     function resetSourcePlan(){
       srcOrder = buildSourcePlan()
-      if (!srcOrder.length) srcOrder = [{ use: buildUseList().join(','), name: '全部音源' }]
+      if (!srcOrder.length && !COMPLIANCE_MODE) srcOrder = [{ use: buildUseList().join(','), name: '全部音源' }]
       srcIdx = 0
       currentSourceName = ''
     }
@@ -853,6 +871,14 @@ const app = createApp({
       const resumeAt = opts.resumeAt != null ? opts.resumeAt : 0
       if(!opts.silent){ resolvedQuality.value = '正在解析音源…'; setBuffering(false) }
       if(!srcOrder.length) resetSourcePlan()
+      if(COMPLIANCE_MODE && !srcOrder.length){
+        wantPlaying = false; playing.value = false
+        resolvedQuality.value = '未配置音源'
+        setBuffering(false)
+        savePlayState()
+        showToast('未启用任何音源，请先在「音源管理」导入并启用合法音源')
+        return
+      }
       loadingMedia = true
       let lastErr = ''
       try{
@@ -1206,6 +1232,159 @@ const app = createApp({
       showToast('请仅用于个人学习研究，尊重版权，支持正版')
     }
 
+    // ---------- 版本更新：出口 IP 线路探测、新版本弹窗、用户确认更新 ----------
+    function normVersion(v){ return String(v || '').replace(/^v/i, '').trim() }
+    function cmpVersion(a, b){
+      const pa = normVersion(a).split('.').map(x => parseInt(x, 10) || 0)
+      const pb = normVersion(b).split('.').map(x => parseInt(x, 10) || 0)
+      for(let i = 0; i < 3; i++){
+        const x = pa[i] || 0, y = pb[i] || 0
+        if(x !== y) return x > y ? 1 : -1
+      }
+      return 0
+    }
+    function fetchTimeout(url, ms, opts){
+      const ctrl = new AbortController()
+      const tm = setTimeout(() => { try { ctrl.abort() } catch(e){} }, ms)
+      return fetch(url, Object.assign({ signal: ctrl.signal, cache: 'no-store' }, opts || {})).finally(() => clearTimeout(tm))
+    }
+    // 探测出口 IP 归属：国内 → 走 gh-proxy；国外 → 直连 GitHub；结果缓存 12 小时
+    async function detectUpdateRegion(){
+      const cached = loadLS('updateRegion', null)
+      if(cached && cached.exp > Date.now() && (cached.region === 'cn' || cached.region === 'global')) return cached.region
+      const parseJson = (t) => {
+        try {
+          const j = JSON.parse(t)
+          const cc = String(j.country_code || j.country || j.countryCode || '').toUpperCase()
+          if(cc) return cc === 'CN' ? 'cn' : 'global'
+        } catch(e){}
+        return ''
+      }
+      const probe = async (url, parse) => {
+        try {
+          const r = await fetchTimeout(url, 4500)
+          if(!r.ok) return ''
+          return parse(await r.text())
+        } catch(e){ return '' }
+      }
+      let region = ''
+      region = await probe('https://ipinfo.io/json', parseJson)
+      if(!region) region = await probe('https://api.ip.sb/geoip', parseJson)
+      if(!region) region = await probe('https://myip.ipip.net', t => /中国/.test(t) ? 'cn' : (/当前\s*IP|来自于/.test(t) ? 'global' : ''))
+      if(!region) region = 'cn'
+      saveLS('updateRegion', { region, exp: Date.now() + 12 * 3600 * 1000 })
+      return region
+    }
+    function routeUpdateUrl(url, region){
+      if(region === 'cn'){
+        try{
+          const u = new URL(url)
+          if(u.protocol === 'https:' && (u.hostname === 'github.com' || u.hostname === 'raw.githubusercontent.com' || u.hostname === 'api.github.com')) return GH_PROXY_PREFIX + url
+        }catch(e){}
+      }
+      return url
+    }
+    async function fetchViaUpdateRoute(url, region){
+      const first = routeUpdateUrl(url, region)
+      const second = first === url ? (GH_PROXY_PREFIX + url) : url
+      let lastErr = null
+      for(const u of [first, second]){
+        try {
+          const r = await fetchTimeout(u, 12000)
+          if(!r.ok) throw new Error('HTTP ' + r.status)
+          return await r.text()
+        } catch(e){ lastErr = e }
+      }
+      throw lastErr || new Error('网络异常')
+    }
+    async function checkUpdate(opts){
+      opts = opts || {}
+      if(updateChecking.value || updateDownloading.value) return
+      if(showUpdate.value && updateInfo.value && updateInfo.value.forced) return
+      updateChecking.value = true
+      try {
+        const region = await detectUpdateRegion()
+        const raw = await fetchViaUpdateRoute(UPDATE_MANIFEST_URL, region)
+        const info = JSON.parse(raw)
+        const platform = isEmbedded ? 'android' : 'windows'
+        const p = info[platform] || {}
+        const remoteVer = normVersion(p.version || info.latest)
+        if(!remoteVer || cmpVersion(remoteVer, APP_VERSION) <= 0){
+          if(opts.verbose) showToast('当前已是最新版本 v' + APP_VERSION)
+          return
+        }
+        if(!opts.force && updateDismissedVersion === remoteVer) return
+        const minVer = normVersion(info.minVersion || p.minVersion || '')
+        const forced = !!minVer && cmpVersion(APP_VERSION, minVer) < 0
+        updateInfo.value = {
+          version: remoteVer, notes: info.notes || p.notes || '',
+          url: p.url || '', sha256: p.sha256 || '',
+          platform, region, forced, current: APP_VERSION
+        }
+        updateError.value = ''
+        showUpdate.value = true
+      } catch(e) {
+        if(opts.verbose) showToast('检查更新失败：' + ((e && e.message) || '网络异常'))
+      } finally { updateChecking.value = false }
+    }
+    function dismissUpdate(){
+      const u = updateInfo.value
+      if(u && u.forced){ showToast('当前版本需要更新后才能继续使用'); return }
+      updateDismissedVersion = u ? u.version : ''
+      showUpdate.value = false
+    }
+    async function doUpdate(){
+      const u = updateInfo.value
+      if(!u) return
+      if(!u.url){ updateError.value = '更新信息缺少下载地址'; showToast(updateError.value); return }
+      const dlUrl = routeUpdateUrl(u.url, u.region)
+      updateError.value = ''
+      // 安卓端：通过系统浏览器下载 APK（国内自动使用 gh-proxy 加速链接）
+      if(isEmbedded){
+        const p = nativeDownloadPlugin()
+        try {
+          if(p && typeof p.openUrl === 'function') await p.openUrl({ url: dlUrl })
+          else window.open(dlUrl, '_blank')
+          showToast('已打开下载链接，下载完成后安装即可')
+        } catch(e) {
+          updateError.value = '打开下载链接失败：' + ((e && e.message) || e)
+          showToast(updateError.value)
+        }
+        return
+      }
+      // 桌面端：由主进程下载更新包并校验 sha256 后启动安装程序
+      if(isElectron && window.desktopAPI && typeof window.desktopAPI.installUpdate === 'function'){
+        if(updateDownloading.value) return
+        updateDownloading.value = true; updateProgress.value = 0
+        try {
+          if(window.desktopAPI.onUpdateProgress){
+            updateProgressUnsub = window.desktopAPI.onUpdateProgress((p) => { updateProgress.value = Number(p) || 0 })
+          }
+          const res = await window.desktopAPI.installUpdate({
+            url: dlUrl, filename: 'XingheMusic-' + u.version + '-win-x64.exe', sha256: u.sha256 || ''
+          })
+          if(res && res.ok){
+            updateProgress.value = 100
+            showToast(u.forced ? '更新包已就绪，正在启动安装程序…' : '更新包已下载，正在启动安装程序…')
+          } else {
+            updateError.value = (res && res.error) || '下载更新失败'
+            showToast(updateError.value)
+          }
+        } catch(e) {
+          updateError.value = '更新失败：' + ((e && e.message) || e)
+          showToast(updateError.value)
+        } finally {
+          if(typeof updateProgressUnsub === 'function'){ try { updateProgressUnsub() } catch(e){} }
+          updateProgressUnsub = null
+          if(window.desktopAPI && window.desktopAPI.offUpdateProgress){ try { window.desktopAPI.offUpdateProgress() } catch(e){} }
+          updateDownloading.value = false
+        }
+        return
+      }
+      // 浏览器预览：直接打开下载地址
+      window.open(dlUrl, '_blank')
+    }
+
     onMounted(()=>{
       // 首次启动展示版权与使用声明（需用户确认）
       if(!loadLS('legalAccepted', false)) showLegal.value=true
@@ -1217,6 +1396,9 @@ const app = createApp({
       if(restorePlayState()) showToast('已恢复上次播放，点击播放继续')
       if(tab.value==='hall') loadPlaylists()
       setInterval(checkServer,30000)
+      // 启动后延迟检查更新（不阻塞界面），之后每 6 小时检查一次
+      setTimeout(() => { checkUpdate() }, 2500)
+      setInterval(() => { checkUpdate() }, 6 * 3600 * 1000)
       // 蓝牙/车机媒体按键（上一曲/下一曲/播放/暂停）回调
       if(isNativeCap){
         const mp = nativeMediaPlugin()
@@ -1243,7 +1425,7 @@ const app = createApp({
       downloads, dlFilter, filteredDownloads, downloadDir, androidDlName, refreshDownloadDir, chooseDownloadDir, resetDownloadDir, openDownloadDir, retryDownload, downloadAll,
       settingGroups, curSetting, builtinSources, onBuiltinSourceChange, themes, theme, curThemeLabel, showAnim, minToTray, quality, dlQuality,
       playMode, playCfg, qualityCfg, qualityLabel, customSources, sourceUrl, sourceMsg, sourceErr, srcImporting, carLyric,
-      showLegal, acceptLegal, importSourceUrl, onSourceFile, toggleSource, removeSource,
+      showLegal, acceptLegal, complianceMode, showUpdate, updateInfo, updateChecking, updateDownloading, updateProgress, updateError, checkUpdate, dismissUpdate, doUpdate, importSourceUrl, onSourceFile, toggleSource, removeSource,
       bgImage, bgUrl, bgStyle, pickBgFile, onBgFile, applyBgUrl, clearBg, bgFileInput, sourceFileInput, pickSourceFile,
       serverUrl, serverOk, isElectron, isEmbedded, isNativeCap, isTouch, androidDlName,
       current, queue, playing, curTime, duration, progress, volume, muted, seekVal, showFull, resolvedQuality, buffering, bufferingText,

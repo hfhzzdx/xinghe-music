@@ -19,6 +19,8 @@ const net = require('net')
 const PORT = Number(process.argv[2] || process.env.XINGHE_PORT || 8765)
 // 默认只监听本机回环地址，避免被直接暴露到公网/局域网；确有需要时用环境变量 XINGHE_HOST 显式指定
 const HOST = process.env.XINGHE_HOST || '127.0.0.1'
+// 合规模式：默认关闭全部内置音源（含内置第三方音源与随包聚合脚本），仅允许用户自行导入并启用的合法音源
+const COMPLIANCE_MODE = process.env.XINGHE_COMPLIANCE !== '0'
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'
 const UA_MOBILE = 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36'
 const DATA_DIR = process.env.XINGHE_DATA_DIR || path.join(__dirname, 'data')
@@ -898,20 +900,22 @@ function loadPersistedSources() {
     if (fs.existsSync(SOURCES_FILE)) {
       const arr = JSON.parse(fs.readFileSync(SOURCES_FILE, 'utf8'))
       arr.forEach(s => {
-        if (s.builtin) { savedEnabled[s.id] = s.enabled !== false; return }
+        if (s.builtin) { if (!COMPLIANCE_MODE) savedEnabled[s.id] = s.enabled !== false; return }
         try { const r = loadSourceCode(s.id, s.code, s.label); r.enabled = s.enabled !== false }
         catch (e) { console.error('加载自定义源失败', s.id, e.message) }
       })
     }
   } catch (e) { console.error('读取自定义源配置失败', e.message) }
-  // 内置随包音源（脚本位于 web/sources/，桌面/安卓共用）
-  for (const b of BUNDLED_SOURCES) {
-    try {
-      const f = path.join(BUNDLED_SRC_DIR, b.file)
-      if (!fs.existsSync(f)) continue
-      const r = loadSourceCode(b.id, fs.readFileSync(f, 'utf8'), b.label, true)
-      r.enabled = savedEnabled[b.id] !== false
-    } catch (e) { console.error('加载内置音源失败', b.id, e.message) }
+  // 内置随包音源（脚本位于 web/sources/，桌面/安卓共用）；合规模式下不加载
+  if (!COMPLIANCE_MODE) {
+    for (const b of BUNDLED_SOURCES) {
+      try {
+        const f = path.join(BUNDLED_SRC_DIR, b.file)
+        if (!fs.existsSync(f)) continue
+        const r = loadSourceCode(b.id, fs.readFileSync(f, 'utf8'), b.label, true)
+        r.enabled = savedEnabled[b.id] !== false
+      } catch (e) { console.error('加载内置音源失败', b.id, e.message) }
+    }
   }
   console.log('已加载自定义音源', sourceStore.size, '个')
 }
@@ -980,9 +984,11 @@ async function resolveUrl(song, quality, platform, forceRefresh, excludeList, us
   const q = String(quality || 'flac').toLowerCase()
   const chain = []
   const isQQ = platform === 'qq' || (!/^\d+$/.test(String(song.id || '')) && /^[0-9A-Za-z]{10,}$/.test(String(song.id || '')))
-  if ((!use || use.has('qq')) && isQQ) chain.push(() => qqOfficial(song))
-  if (!use || use.has('wy')) chain.push(() => suyin163(song, platform))
-  if (!use || use.has('kw')) chain.push(() => suyinKuwo(song, q))
+  if (!COMPLIANCE_MODE) {
+    if ((!use || use.has('qq')) && isQQ) chain.push(() => qqOfficial(song))
+    if (!use || use.has('wy')) chain.push(() => suyin163(song, platform))
+    if (!use || use.has('kw')) chain.push(() => suyinKuwo(song, q))
+  }
   for (const fn of chain) {
     try {
       const r = await fn()
@@ -995,6 +1001,12 @@ async function resolveUrl(song, quality, platform, forceRefresh, excludeList, us
   if (!use || [...use].some(x => x.startsWith('custom:'))) {
     const custom = await callCustomSources(song, q, platform, exclude, use)
     if (custom) { cacheSet(ck, custom); return custom }
+  }
+  if (COMPLIANCE_MODE) {
+    if (use && [...use].some(x => ['qq', 'wy', 'kw'].includes(x))) throw new Error('合规模式已关闭内置音源，仅支持自行导入并启用的合法音源')
+    const hasCustom = use ? [...use].some(x => x.startsWith('custom:')) : [...sourceStore.values()].some(s => s.enabled !== false)
+    if (hasCustom) throw new Error('已启用的自定义音源均无法解析该歌曲')
+    throw new Error('未启用任何音源：合规模式已关闭内置音源，请在「音源管理」导入并启用合法音源')
   }
   if (use) {
     const names = []
@@ -1015,7 +1027,7 @@ const server = http.createServer(async (req, res) => {
   const q = u.searchParams
 
   try {
-    if (p === '/api/health') return ok(res, { status: 'ok', version: '3.2.3', time: Date.now(), customSources: sourceStore.size })
+    if (p === '/api/health') return ok(res, { status: 'ok', version: '3.3.0', time: Date.now(), customSources: sourceStore.size, complianceMode: COMPLIANCE_MODE })
 
     if (p === '/api/share') return ok(res, await parseShare(q.get('url') || q.get('text')))
 

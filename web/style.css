@@ -471,3 +471,19 @@ img{-webkit-user-drag:none}
 .theme-dark .legal-modal{background:var(--bg-soft,#1d2420);color:var(--text,#eee)}
 .theme-dark .src-warn{color:#f0b25a;background:rgba(255,170,60,.1)}
 @media (max-width:720px){.legal-mask{padding:16px}.legal-modal{padding:20px 18px 16px}}
+
+/* 版本更新弹窗 */
+.update-mask{z-index:280}
+.update-modal .legal-logo{background:var(--green,#29c07a);font-size:24px;font-weight:700}
+.update-notes{white-space:pre-line;font-size:12.5px;line-height:1.75;color:var(--text,#333);background:rgba(41,192,122,.08);border-radius:10px;padding:10px 12px;margin:4px 0 10px;max-height:220px;overflow:auto}
+.update-route{font-size:12px;color:var(--muted,#888);margin:6px 0 0}
+.update-actions{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.update-actions .legal-btn{margin-top:0}
+.update-later{width:100%;padding:10px 16px;border-radius:12px;font-size:14px}
+.update-progress-wrap{margin-top:8px}
+.update-progress{height:8px;border-radius:6px;background:rgba(0,0,0,.08);overflow:hidden}
+.update-progress-bar{height:100%;background:var(--green,#29c07a);transition:width .2s}
+.update-progress-txt{font-size:12px;color:var(--muted,#888);margin-top:6px}
+.update-error{font-size:12px;color:#d9534f;margin:8px 0 0;line-height:1.6}
+.update-note{font-size:12px;color:var(--muted,#888);margin:8px 0 0;text-align:center}
+.update-check-btn{margin-top:12px;padding:8px 14px;border-radius:10px;font-size:13px}

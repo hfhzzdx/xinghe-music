@@ -7,7 +7,9 @@
 (function (global) {
   'use strict'
 
-  const VERSION = '3.2.3'
+  const VERSION = '3.3.0'
+  // 合规模式：不加载内置第三方音源，仅允许用户自行导入的合法音源
+  const COMPLIANCE_MODE = true
   const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'
   const UA_MOBILE = 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36'
 
@@ -1156,6 +1158,7 @@
   }
   async function loadBundledSources() {
     const savedEnabled = loadPersistedSources()
+    if (COMPLIANCE_MODE) return
     for (const b of BUNDLED_SOURCES) {
       try {
         if (sourceStore.has(b.id)) continue
@@ -1229,9 +1232,11 @@
     const q = String(quality || 'flac').toLowerCase()
     const chain = []
     const isQQ = platform === 'qq' || (!/^\d+$/.test(String(song.id || '')) && /^[0-9A-Za-z]{10,}$/.test(String(song.id || '')))
-    if ((!use || use.has('qq')) && isQQ) chain.push(() => qqOfficial(song))
-    if (!use || use.has('wy')) chain.push(() => suyin163(song, platform))
-    if (!use || use.has('kw')) chain.push(() => suyinKuwo(song, q))
+    if (!COMPLIANCE_MODE) {
+      if ((!use || use.has('qq')) && isQQ) chain.push(() => qqOfficial(song))
+      if (!use || use.has('wy')) chain.push(() => suyin163(song, platform))
+      if (!use || use.has('kw')) chain.push(() => suyinKuwo(song, q))
+    }
     for (const fn of chain) {
       try {
         const r = await fn()
@@ -1244,6 +1249,12 @@
     if (!use || [...use].some(x => x.startsWith('custom:'))) {
       const custom = await callCustomSources(song, q, platform, exclude, use)
       if (custom) { cacheSet(ck, custom); return custom }
+    }
+    if (COMPLIANCE_MODE) {
+      if (use && [...use].some(x => ['qq', 'wy', 'kw'].includes(x))) throw new Error('合规模式已关闭内置音源，仅支持自行导入并启用的合法音源')
+      const hasCustom = use ? [...use].some(x => x.startsWith('custom:')) : [...sourceStore.values()].some(s => s.enabled !== false)
+      if (hasCustom) throw new Error('已启用的自定义音源均无法解析该歌曲')
+      throw new Error('未启用任何音源：合规模式已关闭内置音源，请在「音源管理」导入并启用合法音源')
     }
     if (use) {
       const names = []
@@ -1258,7 +1269,7 @@
 
   // ---------------- 路由 ----------------
   const routes = {
-    '/api/health': async () => ok({ status: 'ok', version: VERSION, time: Date.now(), customSources: sourceStore.size, embedded: true }),
+    '/api/health': async () => ok({ status: 'ok', version: VERSION, time: Date.now(), customSources: sourceStore.size, embedded: true, complianceMode: COMPLIANCE_MODE }),
     '/api/share': async (p) => ok(await parseShare(p.url || p.text)),
     '/api/playlist': async (p) => {
       let platform = p.platform, id = p.id

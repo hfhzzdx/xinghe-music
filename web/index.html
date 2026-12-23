@@ -288,19 +288,22 @@
           <!-- 音源管理 -->
           <template v-else-if="curSetting==='source'">
             <h3>音源管理</h3>
-            <p class="set-note">选择播放时使用的音源，可多选。关闭的音源不会参与解析，至少保留一个启用。内置音源开箱即用，也可以导入落雪协议的自定义音源 JS（在线 URL 或本地文件），导入后同样受开关控制。</p>
-            <div class="set-subtitle">内置音源（{{ builtinSources.filter(s=>s.enabled).length }}/{{ builtinSources.length }}）</div>
-            <div class="source-list">
-              <div class="source-card" v-for="s in builtinSources" :key="s.key" :class="{off:!s.enabled}">
-                <span class="source-dot" :style="{background:s.enabled?'var(--green)':'#bbb'}"></span>
-                <div class="src-info">
-                  <div class="source-name">{{ s.name }}</div>
-                  <div class="source-desc">{{ s.desc }}</div>
+            <p class="set-note" v-if="complianceMode"><strong>合规模式</strong>：已关闭全部内置音源（含内置第三方音源），仅支持自行导入你拥有合法授权的音源脚本（落雪协议 JS，在线 URL 或本地文件）。导入的音源由你自行确认来源与合法性。</p>
+            <p class="set-note" v-else>选择播放时使用的音源，可多选。关闭的音源不会参与解析，至少保留一个启用。内置音源开箱即用，也可以导入落雪协议的自定义音源 JS（在线 URL 或本地文件），导入后同样受开关控制。</p>
+            <template v-if="!complianceMode">
+              <div class="set-subtitle">内置音源（{{ builtinSources.filter(s=>s.enabled).length }}/{{ builtinSources.length }}）</div>
+              <div class="source-list">
+                <div class="source-card" v-for="s in builtinSources" :key="s.key" :class="{off:!s.enabled}">
+                  <span class="source-dot" :style="{background:s.enabled?'var(--green)':'#bbb'}"></span>
+                  <div class="src-info">
+                    <div class="source-name">{{ s.name }}</div>
+                    <div class="source-desc">{{ s.desc }}</div>
+                  </div>
+                  <label class="switch"><input type="checkbox" v-model="s.enabled" @change="onBuiltinSourceChange(s, $event)"><span class="slider"></span></label>
                 </div>
-                <label class="switch"><input type="checkbox" v-model="s.enabled" @change="onBuiltinSourceChange(s, $event)"><span class="slider"></span></label>
               </div>
-            </div>
-            <div class="set-subtitle">扩展音源（{{ customSources.length }}）</div>
+            </template>
+            <div class="set-subtitle">{{ complianceMode ? '已导入的合法音源' : '扩展音源' }}（{{ customSources.length }}）</div>
             <div class="source-list">
               <div class="source-card" v-for="s in customSources" :key="s.id" :class="{off:!s.enabled}">
                 <span class="source-dot" :style="{background:s.enabled?'var(--green)':'#bbb'}"></span>
@@ -311,7 +314,7 @@
                 <label class="switch"><input type="checkbox" v-model="s.enabled" @change="toggleSource(s, $event)"><span class="slider"></span></label>
                 <button class="mini-btn danger" v-if="!s.builtin" @click="removeSource(s)">删除</button>
               </div>
-              <div v-if="!customSources.length" class="empty-small">还没有导入自定义音源</div>
+              <div v-if="!customSources.length" class="empty-small">{{ complianceMode ? '合规模式下未内置任何音源，请自行导入合法音源' : '还没有导入自定义音源' }}</div>
             </div>
             <div class="set-subtitle">导入音源脚本（落雪协议）</div>
             <div class="import-source-box">
@@ -389,9 +392,10 @@
             <div class="about-card">
               <div class="about-logo">✦</div>
               <div class="about-name">星河音乐 Xinghe Music</div>
-              <div class="about-ver">v3.2.3 · 跨平台音乐客户端</div>
-              <p>支持多平台列表导入与搜索、可配置音源（多选）、播放断线自动换源续播、自定义音源、本地收藏/历史/下载。参考落雪音乐客户端架构设计。</p>
+              <div class="about-ver">v3.3.0 · 合规版</div>
+              <p>合规模式：不内置任何音源，仅支持自行导入合法音源；支持多平台列表导入与搜索、播放断线自动换源续播、自定义音源、本地收藏/历史/下载、版本更新检测。</p>
               <p class="about-tip">本软件仅供个人学习研究，不存储或提供任何音乐内容；请遵守当地法律法规，尊重版权，支持正版。禁止商业使用、二次分发或对外公开部署。如权利人认为内容侵权，请通过仓库 Issues 联系处理。</p>
+              <button class="btn-outline update-check-btn" @click="checkUpdate({verbose:true, force:true})" :disabled="updateChecking">{{ updateChecking ? '检查中…' : '检查更新' }}</button>
             </div>
           </template>
         </div>
@@ -516,6 +520,30 @@
         <button class="btn-outline" @click="showImportModal=false">取消</button>
       </div>
       <p class="hint-sub" v-if="importMsg" :class="{err:importErr}">{{ importMsg }}</p>
+    </div>
+  </div>
+
+  <!-- 版本更新弹窗 -->
+  <div class="legal-mask update-mask" v-if="showUpdate && updateInfo">
+    <div class="legal-modal update-modal">
+      <div class="legal-logo">↑</div>
+      <h3>{{ updateInfo.forced ? '需要更新到新版本' : '发现新版本' }} v{{ updateInfo.version }}</h3>
+      <div class="legal-body">
+        <p v-if="updateInfo.forced">当前版本 v{{ updateInfo.current }} 已不再支持，请更新到 v{{ updateInfo.version }} 后继续使用。</p>
+        <p v-else>当前版本 v{{ updateInfo.current }}，最新版本 v{{ updateInfo.version }}，是否立即更新？</p>
+        <div class="update-notes" v-if="updateInfo.notes">{{ updateInfo.notes }}</div>
+        <p class="update-route">下载线路：{{ updateInfo.region === 'cn' ? '国内加速（gh-proxy）' : 'GitHub 直连' }} · 来源：GitHub Releases</p>
+      </div>
+      <div v-if="updateDownloading" class="update-progress-wrap">
+        <div class="update-progress"><div class="update-progress-bar" :style="{width: updateProgress + '%'}"></div></div>
+        <div class="update-progress-txt">正在下载更新包 {{ updateProgress }}%</div>
+      </div>
+      <p class="update-error" v-if="updateError">{{ updateError }}</p>
+      <div class="update-actions">
+        <button class="btn-green legal-btn" @click="doUpdate" :disabled="updateDownloading">{{ updateDownloading ? '下载中…' : (updateInfo.platform === 'android' ? '立即下载更新' : '立即更新') }}</button>
+        <button class="btn-outline update-later" v-if="!updateInfo.forced" @click="dismissUpdate" :disabled="updateDownloading">稍后再说</button>
+      </div>
+      <p class="update-note" v-if="updateInfo.forced">此版本为必需更新，无法跳过。</p>
     </div>
   </div>
 
