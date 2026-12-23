@@ -2,11 +2,13 @@
 const { createApp, ref, computed, onMounted, watch, nextTick } = Vue
 
 // 版本号（发布新版本时与 package.json / 服务端 / 内嵌引擎同步修改）
-const APP_VERSION = '3.5.0'
+const APP_VERSION = '3.5.1'
 // 合规模式：不内置任何音源（含第三方聚合脚本与内置直连源），仅允许用户自行导入合法音源
 const COMPLIANCE_MODE = true
 const UPDATE_MANIFEST_URL = 'https://raw.githubusercontent.com/hfhzzdx/xinghe-music/main/update.json'
 const GH_PROXY_PREFIX = 'https://gh-proxy.org/'
+// 更新清单多线路：避免单个加速线路 CDN 缓存旧版本清单导致「检查更新」延迟
+const UPDATE_MANIFEST_MIRRORS = ['https://gh-proxy.org/', 'https://gh-proxy.com/', 'https://ghproxy.net/']
 
 // ---------- SVG 图标组件（替代 emoji，避免 Windows 下变蓝底方块） ----------
 const ICONS = {
@@ -1383,6 +1385,48 @@ const app = createApp({
       }
       throw lastErr || new Error('网络异常')
     }
+    // 同时请求多个线路（直连 + 各加速镜像），取版本号最高的更新清单：
+    // 某个线路 CDN 即使缓存了旧版本，只要其他线路已刷新就能立即发现新版本
+    async function fetchBestManifest(region){
+      const bases = []
+      if(region === 'cn'){
+        UPDATE_MANIFEST_MIRRORS.forEach(p => bases.push(p + UPDATE_MANIFEST_URL))
+      } else {
+        bases.push(UPDATE_MANIFEST_URL)
+        UPDATE_MANIFEST_MIRRORS.forEach(p => bases.push(p + UPDATE_MANIFEST_URL))
+      }
+      const platform = isEmbedded ? 'android' : 'windows'
+      const jobs = bases.map(base => new Promise(resolve => {
+        fetchTimeout(withManifestBust(base), 6000)
+          .then(r => { if(!r.ok) throw new Error('HTTP ' + r.status); return r.text() })
+          .then(t => {
+            const info = JSON.parse(t)
+            const p = info[platform] || {}
+            const ver = normVersion(p.version || info.latest)
+            if(!ver) throw new Error('清单缺少版本号')
+            resolve({ info, ver })
+          }).catch(() => resolve(null))
+      }))
+      const results = []
+      // 首个线路成功后最多再等 2 秒收集其他线路（避免慢/失效线路拖长检查时间）
+      await new Promise(resolve => {
+        let pending = jobs.length, done = false, graceTimer = null, firstOk = false
+        const finish = () => { if(done) return; done = true; clearTimeout(graceTimer); resolve() }
+        jobs.forEach(j => j.then(r => {
+          results.push(r)
+          pending--
+          if(r && !firstOk){ firstOk = true; graceTimer = setTimeout(finish, 2000) }
+          if(pending === 0) finish()
+        }))
+      })
+      let best = null
+      for(const r of results){
+        if(!r) continue
+        if(!best || cmpVersion(r.ver, best.ver) > 0) best = r
+      }
+      if(!best) throw new Error('获取更新清单失败：网络异常或线路不可用')
+      return JSON.stringify(best.info)
+    }
     async function checkUpdate(opts){
       opts = opts || {}
       if(updateChecking.value || updateDownloading.value) return
@@ -1390,7 +1434,7 @@ const app = createApp({
       updateChecking.value = true
       try {
         const region = await detectUpdateRegion()
-        const raw = await fetchViaUpdateRoute(UPDATE_MANIFEST_URL, region)
+        const raw = await fetchBestManifest(region)
         const info = JSON.parse(raw)
         const platform = isEmbedded ? 'android' : 'windows'
         const p = info[platform] || {}
