@@ -1,0 +1,17 @@
+{
+  "latest": "3.4.2",
+  "minVersion": "3.3.0",
+  "notes": "v3.4.2 修复检查更新缓存问题\n\n• 更新清单请求追加时间戳参数，绕过 GitHub Raw / 加速线路 CDN 旧版本缓存，发版后可及时检测到新版本\n• 包含 v3.4.1：恢复服务端歌词解析，桌面端不再显示「暂无歌词」\n• 移动端不受影响，Android 版本保持 3.4.0\n• 音乐馆多平台歌单（网易云 / QQ音乐 / 汽水音乐）、聚合搜索（网易云 + QQ音乐）、桌面歌词悬浮窗与在线音源脚本均保持不变",
+  "published": "2026-12-23",
+  "windows": {
+    "version": "3.4.2",
+    "url": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.4.2/XingheMusic-3.4.2-win-x64.exe",
+    "portableUrl": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.4.2/XingheMusic-3.4.2-win-x64-portable.zip",
+    "sha256": "8d261fde3943fca96ee970ad0b3d3ae096bfc9a11e6d174baed1734bf4e634c5"
+  },
+  "android": {
+    "version": "3.4.0",
+    "url": "https://github.com/hfhzzdx/xinghe-music-android/releases/download/v3.4.0/XingheMusic-3.4.0-android-arm64.apk",
+    "sha256": "06955376bf2735374037c821268d6183f7357313fa89fd8ddabbf5588566bc27"
+  }
+}

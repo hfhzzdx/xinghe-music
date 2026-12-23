@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#ffffff">
 <title>星河音乐 · Xinghe Music</title>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=3.5.0">
 </head>
 <body>
 <div id="app" v-cloak>
@@ -63,7 +63,7 @@
       <!-- ---------- 搜索页 ---------- -->
       <section v-if="tab==='search'" class="page">
         <div class="source-tabs">
-          <span class="on src-all">聚合大全</span>
+          <span v-for="p in searchPlatforms" :key="p.key" :class="{on: searchPlatform===p.key}" @click="searchPlatform=p.key">{{ p.label }}</span>
         </div>
         <div v-if="!searched" class="center-hint">
           <div class="hint-emoji">搜我所想～～ 😊</div>
@@ -71,43 +71,46 @@
             <input v-model="keyword" @input="onKeywordInput" @keyup.enter="doSearch" class="import-input" placeholder="输入歌曲名 / 歌手名，输入即搜…" type="search">
             <button class="btn-green" @click="doSearch">搜索</button>
           </div>
-          <p class="hint-sub">聚合搜索 · 输入关键词自动搜索歌曲与歌单</p>
+          <p class="hint-sub">聚合搜索 · 同时搜索网易云音乐与 QQ 音乐的歌曲和歌单，可按平台筛选；搜索结果点击为临时播放，播完回到原播放列表</p>
           <p class="hint-sub">歌单导入请前往「音乐馆 → 打开歌单」</p>
         </div>
         <div v-else>
           <div class="result-bar">
             <span class="result-title">“{{ lastKeyword }}” 的搜索结果</span>
-            <span class="result-count" v-if="searchView==='song'">{{ searching ? '搜索中…' : searchResults.length + ' 首' }}</span>
-            <span class="result-count" v-else>{{ searching ? '搜索中…' : searchPlaylists.length + ' 个歌单' }}</span>
+            <span class="result-count" v-if="searchView==='song'">{{ searching ? '搜索中…' : displaySearchSongs.length + ' 首' }}</span>
+            <span class="result-count" v-else>{{ searching ? '搜索中…' : displaySearchPlaylists.length + ' 个歌单' }}</span>
           </div>
           <song-table v-if="searchView==='song'" :touch="isTouch"
-            :songs="searchResults" :current="current" :favorites="favorites"
-            @play="playSong" @fav="toggleFav" @download="downloadSong"></song-table>
+            :songs="displaySearchSongs" :current="current" :favorites="favorites"
+            @play="playTemp" @fav="toggleFav" @download="downloadSong"></song-table>
           <template v-else>
-            <div class="pl-grid search-pl-grid" v-if="searchPlaylists.length">
-              <div class="pl-card" v-for="pl in searchPlaylists" :key="pl.id" @click="openPlaylist(pl)">
+            <div class="pl-grid search-pl-grid" v-if="displaySearchPlaylists.length">
+              <div class="pl-card" v-for="pl in displaySearchPlaylists" :key="(pl.platform||'wy')+'_'+pl.id" @click="openPlaylist(pl)">
                 <div class="pl-cover-wrap">
                   <img :src="proxyImg(pl.cover)" v-if="pl.cover" class="pl-cover" alt="" loading="lazy">
                   <div class="pl-cover-ph" v-else>♫</div>
                   <span class="pl-playcount">▷ {{ fmtCount(pl.playCount) }}</span>
                 </div>
                 <div class="pl-title">{{ pl.name }}</div>
-                <div class="pl-meta">{{ pl.creator || '网易云音乐' }} · {{ pl.trackCount }} 首</div>
+                <div class="pl-meta">{{ pl.creator || '未知作者' }} · {{ platformLabel(pl.platform) }} · {{ pl.trackCount }} 首</div>
               </div>
             </div>
-            <div v-else class="empty">{{ searching ? '正在搜索歌单…' : '未找到相关歌单，换个关键词试试' }}</div>
+            <div v-else class="empty">{{ searching ? '正在搜索歌单…' : '未找到相关歌单，换个关键词或切换平台试试' }}</div>
           </template>
         </div>
       </section>
 
       <!-- ---------- 音乐馆 ---------- -->
       <section v-if="tab==='hall'" class="page">
+        <div class="hall-platforms">
+          <span v-for="p in hallPlatforms" :key="p.key" :class="{on:hallPlatform===p.key}" @click="switchHallPlatform(p.key)">{{ p.label }}</span>
+        </div>
         <div class="hall-tabs">
           <span :class="{on:hallSort==='hot'}" @click="hallSort='hot'; loadPlaylists()">最热</span>
           <span :class="{on:hallSort==='new'}" @click="hallSort='new'; loadPlaylists()">最新</span>
           <span class="hall-open" @click="showImportModal=true">＋ 打开歌单 ▾</span>
         </div>
-        <div class="cat-panel" v-if="showCats">
+        <div class="cat-panel" v-if="showCats && hallPlatform==='wy'">
           <div class="cat-group" v-for="(items, gname) in categories" :key="gname">
             <div class="cat-gname">{{ gname }}</div>
             <div class="cat-tags">
@@ -120,20 +123,21 @@
           </div>
         </div>
         <div class="hall-toolbar">
-          <button class="cat-toggle" @click="showCats=!showCats">{{ showCats?'收起分类':'分类筛选 ▾' }} · {{ hallCat }}</button>
+          <button class="cat-toggle" v-if="hallPlatform==='wy'" @click="showCats=!showCats">{{ showCats?'收起分类':'分类筛选 ▾' }} · {{ hallCat }}</button>
+          <span class="hall-home-tab" v-if="hallPlatform!=='wy'">{{ hallPlatform==='qq' ? 'QQ音乐歌单广场' : '汽水音乐推荐歌单' }} · {{ hallSort==='new' ? '按创建时间倒序' : '按热度倒序' }}</span>
           <span class="hall-loading" v-if="hallLoading">加载中…</span>
         </div>
         <div class="pl-grid">
-          <div class="pl-card" v-for="pl in hallPlaylists" :key="pl.id" @click="openPlaylist(pl)">
+          <div class="pl-card" v-for="pl in hallPlaylists" :key="(pl.platform||'wy')+'_'+pl.id" @click="openPlaylist(pl)">
             <div class="pl-cover-wrap">
               <img :src="proxyImg(pl.cover)" v-if="pl.cover" class="pl-cover" alt="" loading="lazy">
               <div class="pl-cover-ph" v-else>♫</div>
               <span class="pl-playcount">▷ {{ fmtCount(pl.playCount) }}</span>
             </div>
             <div class="pl-title">{{ pl.name }}</div>
-            <div class="pl-meta">{{ pl.creator || '星河音乐' }} · {{ pl.trackCount }} 首<span v-if="hallSort==='new' && pl.createTime"> · {{ fmtDate(pl.createTime) }}</span></div>
+            <div class="pl-meta">{{ pl.creator || platformLabel(pl.platform) }} · {{ platformLabel(pl.platform) }} · {{ pl.trackCount }} 首<span v-if="hallSort==='new' && pl.createTime"> · {{ fmtDate(pl.createTime) }}</span></div>
           </div>
-          <div v-if="!hallPlaylists.length && !hallLoading" class="empty">暂无歌单，试试切换分类或拉取「最新」</div>
+          <div v-if="!hallPlaylists.length && !hallLoading" class="empty">暂无歌单，试试切换平台、排序或分类</div>
         </div>
       </section>
 
@@ -283,24 +287,33 @@
             <div class="seg quality-seg">
               <span v-for="qq in ['flac','320k','128k']" :key="qq" :class="{on:quality===qq}" @click="quality=qq; saveAllCfg()">{{ qq==='flac'?'无损 FLAC':qq==='320k'?'高品 320K':'标准 128K' }}</span>
             </div>
+            <div class="set-subtitle">版本更新</div>
+            <div class="ver-row">
+              <span class="set-hint">当前版本 v{{ appVersion }}（{{ isEmbedded ? 'Android' : 'Windows' }}）</span>
+              <button class="btn-outline update-check-btn" @click="checkUpdate({verbose:true, force:true})" :disabled="updateChecking">{{ updateChecking ? '检查中…' : '检查更新' }}</button>
+            </div>
+            <div class="set-hint">启动时自动检查更新，每 6 小时再次检查；有新版本会弹窗询问是否更新。</div>
           </template>
 
           <!-- 音源管理 -->
           <template v-else-if="curSetting==='source'">
             <h3>音源管理</h3>
-            <p class="set-note">选择播放时使用的音源，可多选。关闭的音源不会参与解析，至少保留一个启用。内置音源开箱即用，也可以导入落雪协议的自定义音源 JS（在线 URL 或本地文件），导入后同样受开关控制。</p>
-            <div class="set-subtitle">内置音源（{{ builtinSources.filter(s=>s.enabled).length }}/{{ builtinSources.length }}）</div>
-            <div class="source-list">
-              <div class="source-card" v-for="s in builtinSources" :key="s.key" :class="{off:!s.enabled}">
-                <span class="source-dot" :style="{background:s.enabled?'var(--green)':'#bbb'}"></span>
-                <div class="src-info">
-                  <div class="source-name">{{ s.name }}</div>
-                  <div class="source-desc">{{ s.desc }}</div>
+            <p class="set-note" v-if="complianceMode"><strong>合规模式</strong>：已关闭全部内置音源（含内置第三方音源），仅支持自行导入你拥有合法授权的音源脚本（落雪协议 JS，在线 URL 或本地文件）。导入的音源由你自行确认来源与合法性。</p>
+            <p class="set-note" v-else>选择播放时使用的音源，可多选。关闭的音源不会参与解析，至少保留一个启用。内置音源开箱即用，也可以导入落雪协议的自定义音源 JS（在线 URL 或本地文件），导入后同样受开关控制。</p>
+            <template v-if="!complianceMode">
+              <div class="set-subtitle">内置音源（{{ builtinSources.filter(s=>s.enabled).length }}/{{ builtinSources.length }}）</div>
+              <div class="source-list">
+                <div class="source-card" v-for="s in builtinSources" :key="s.key" :class="{off:!s.enabled}">
+                  <span class="source-dot" :style="{background:s.enabled?'var(--green)':'#bbb'}"></span>
+                  <div class="src-info">
+                    <div class="source-name">{{ s.name }}</div>
+                    <div class="source-desc">{{ s.desc }}</div>
+                  </div>
+                  <label class="switch"><input type="checkbox" v-model="s.enabled" @change="onBuiltinSourceChange(s, $event)"><span class="slider"></span></label>
                 </div>
-                <label class="switch"><input type="checkbox" v-model="s.enabled" @change="onBuiltinSourceChange(s, $event)"><span class="slider"></span></label>
               </div>
-            </div>
-            <div class="set-subtitle">扩展音源（{{ customSources.length }}）</div>
+            </template>
+            <div class="set-subtitle">{{ complianceMode ? '已导入的合法音源' : '扩展音源' }}（{{ customSources.length }}）</div>
             <div class="source-list">
               <div class="source-card" v-for="s in customSources" :key="s.id" :class="{off:!s.enabled}">
                 <span class="source-dot" :style="{background:s.enabled?'var(--green)':'#bbb'}"></span>
@@ -311,7 +324,7 @@
                 <label class="switch"><input type="checkbox" v-model="s.enabled" @change="toggleSource(s, $event)"><span class="slider"></span></label>
                 <button class="mini-btn danger" v-if="!s.builtin" @click="removeSource(s)">删除</button>
               </div>
-              <div v-if="!customSources.length" class="empty-small">还没有导入自定义音源</div>
+              <div v-if="!customSources.length" class="empty-small">{{ complianceMode ? '合规模式下未内置任何音源，请自行导入合法音源' : '还没有导入自定义音源' }}</div>
             </div>
             <div class="set-subtitle">导入音源脚本（落雪协议）</div>
             <div class="import-source-box">
@@ -322,6 +335,7 @@
                 <input type="file" ref="sourceFileInput" accept=".js,text/javascript,application/javascript" style="display:none" @change="onSourceFile">
               </div>
               <p class="hint-sub" v-if="sourceMsg" :class="{err:sourceErr}">{{ sourceMsg }}</p>
+              <p class="src-warn">提示：自定义音源脚本会以脚本形式执行并可发起网络请求（已限制本机与内网地址），请仅导入可信来源；禁止用于商业用途或对外提供服务。</p>
             </div>
           </template>
 
@@ -333,6 +347,26 @@
             <label class="chk"><input type="checkbox" v-model="playCfg.showLyric" @change="saveAllCfg"> 全屏页显示歌词区域</label>
             <label class="chk"><input type="checkbox" v-model="playCfg.showTrans" @change="saveAllCfg"> 外语歌词显示中文译文</label>
             <label class="chk"><input type="checkbox" v-model="playCfg.autoNextOnError" @change="saveAllCfg"> 播放失败时自动跳下一首</label>
+            <template v-if="isElectron">
+              <div class="set-subtitle">桌面歌词</div>
+              <label class="chk"><input type="checkbox" v-model="desktopLyricOn"> 在桌面显示悬浮歌词（可拖动，支持上一曲 / 播放暂停 / 下一曲）</label>
+              <div class="lyric-style-row">
+                <span class="lyric-style-label">歌词大小</span>
+                <input type="range" min="16" max="48" step="1" v-model.number="desktopLyricSize" class="lyric-size-range">
+                <span class="lyric-size-val">{{ desktopLyricSize }} px</span>
+              </div>
+              <div class="lyric-style-row">
+                <span class="lyric-style-label">主题颜色</span>
+                <span class="lyric-swatches">
+                  <span class="lyric-swatch follow" :class="{on:!desktopLyricColor}" @click="desktopLyricColor=''" title="跟随应用主题">主题</span>
+                  <span v-for="c in lyricColorPresets" :key="c" class="lyric-swatch" :class="{on:desktopLyricColor===c}" :style="{background:c}" @click="desktopLyricColor=c" :title="c"></span>
+                  <label class="lyric-swatch custom" :class="{on:desktopLyricColor && lyricColorPresets.indexOf(desktopLyricColor)<0}" title="自定义颜色">
+                    <input type="color" :value="desktopLyricColor || '#3ec98a'" @input="desktopLyricColor=$event.target.value">
+                  </label>
+                </span>
+              </div>
+              <div class="set-hint">歌词窗口左上显示当前歌词、右下显示下一句，切换时下一句会提升到左上；可拖动窗口移动、拖动窗口边缘调整大小，字号与位置会自动记忆。</div>
+            </template>
             <template v-if="isNativeCap">
               <div class="set-subtitle">车载蓝牙歌词</div>
               <label class="chk"><input type="checkbox" v-model="carLyric"> 连接汽车车机时在车机屏显示当前歌词</label>
@@ -388,9 +422,10 @@
             <div class="about-card">
               <div class="about-logo">✦</div>
               <div class="about-name">星河音乐 Xinghe Music</div>
-              <div class="about-ver">v3.1.1 · 跨平台音乐客户端</div>
-              <p>支持多平台列表导入与搜索、可配置音源（多选）、播放断线自动换源续播、自定义音源、本地收藏/历史/下载。参考落雪音乐客户端架构设计。</p>
-              <p class="about-tip">仅供个人学习研究，请尊重音乐版权，支持正版。</p>
+              <div class="about-ver">v{{ appVersion }} · 合规版</div>
+              <p>合规模式：不内置任何音源，仅支持自行导入合法音源；支持多平台列表导入、网易云 / QQ 音乐聚合搜索与音乐馆歌单、播放断线自动换源续播、自定义音源、本地收藏/历史/下载、桌面歌词（Windows）与版本更新检测。</p>
+              <p class="about-tip">本软件仅供个人学习研究，不存储或提供任何音乐内容；请遵守当地法律法规，尊重版权，支持正版。禁止商业使用、二次分发或对外公开部署。如权利人认为内容侵权，请通过仓库 Issues 联系处理。</p>
+              <button class="btn-outline update-check-btn" @click="checkUpdate({verbose:true, force:true})" :disabled="updateChecking">{{ updateChecking ? '检查中…' : '检查更新' }}</button>
             </div>
           </template>
         </div>
@@ -418,6 +453,7 @@
           <button class="pc-btn pc-optional" :class="{on:isFav(current)}" @click="toggleFav(current)" title="收藏"><Icon name="heart" :size="18" :fill="isFav(current)"/></button>
         </div>
         <div class="player-actions">
+          <button class="pa-btn dl-btn" v-if="isElectron" :class="{on:desktopLyricOn}" @click="desktopLyricOn=!desktopLyricOn" :title="desktopLyricOn?'关闭桌面歌词':'显示桌面歌词'">词</button>
           <button class="pa-btn" @click="muted=!muted; applyVolume()" :title="muted?'取消静音':'静音'"><Icon :name="muted?'mute':'volume'" :size="17"/></button>
           <div class="vol-wrap"><input type="range" min="0" max="1" step="0.05" v-model.number="volume" @input="applyVolume"></div>
         </div>
@@ -471,6 +507,7 @@
         <button class="fs-play" @click="togglePlay" :title="playing?'暂停':'播放'"><Icon :name="playing?'pause':'play'" :size="30"/></button>
         <button class="fs-ctrl" @click="next" title="下一曲"><Icon name="next" :size="26"/></button>
         <button class="fs-mode-btn" :class="{on:current && isFav(current)}" @click="toggleFav(current)" title="收藏"><Icon name="heart" :size="20" :fill="current && isFav(current)"/></button>
+        <button class="fs-mode-btn dl-btn" v-if="isElectron" :class="{on:desktopLyricOn}" @click="desktopLyricOn=!desktopLyricOn" :title="desktopLyricOn?'关闭桌面歌词':'显示桌面歌词'">词</button>
       </div>
       <div class="fs-volume">
         <button class="fs-vol-btn" @click="muted=!muted; applyVolume()" :title="muted?'取消静音':'静音'"><Icon :name="muted?'mute':'volume'" :size="18"/></button>
@@ -508,8 +545,8 @@
     <div class="import-modal">
       <span class="modal-x" @click="showImportModal=false">✕</span>
       <h3>导入歌单</h3>
-      <p class="set-note">粘贴歌单分享链接，支持网易云音乐 / QQ音乐（新版 i2.y.qq.com 与 y.qq.com 链接均可） / 汽水音乐 / 喜马拉雅</p>
-      <input v-model="shareUrl" @keyup.enter="importShareModal" class="import-input wide" placeholder="https://y.qq.com/n/ryqq_v2/playlist/...">
+      <p class="set-note">粘贴歌单分享链接，支持网易云音乐 / QQ音乐 / 汽水音乐</p>
+      <input v-model="shareUrl" @keyup.enter="importShareModal" class="import-input wide" placeholder="粘贴歌单分享链接">
       <div class="pld-actions">
         <button class="btn-green" @click="importShareModal" :disabled="importing">{{ importing?'导入中…':'导入' }}</button>
         <button class="btn-outline" @click="showImportModal=false">取消</button>
@@ -518,12 +555,51 @@
     </div>
   </div>
 
+  <!-- 版本更新弹窗 -->
+  <div class="legal-mask update-mask" v-if="showUpdate && updateInfo">
+    <div class="legal-modal update-modal">
+      <div class="legal-logo">↑</div>
+      <h3>{{ updateInfo.forced ? '需要更新到新版本' : '发现新版本' }} v{{ updateInfo.version }}</h3>
+      <div class="legal-body">
+        <p v-if="updateInfo.forced">当前版本 v{{ updateInfo.current }} 已不再支持，请更新到 v{{ updateInfo.version }} 后继续使用。</p>
+        <p v-else>当前版本 v{{ updateInfo.current }}，最新版本 v{{ updateInfo.version }}，是否立即更新？</p>
+        <div class="update-notes" v-if="updateInfo.notes">{{ updateInfo.notes }}</div>
+        <p class="update-route">下载线路：{{ updateInfo.region === 'cn' ? '国内加速（gh-proxy）' : 'GitHub 直连' }} · 来源：GitHub Releases</p>
+      </div>
+      <div v-if="updateDownloading" class="update-progress-wrap">
+        <div class="update-progress"><div class="update-progress-bar" :style="{width: updateProgress + '%'}"></div></div>
+        <div class="update-progress-txt">正在下载更新包 {{ updateProgress }}%</div>
+      </div>
+      <p class="update-error" v-if="updateError">{{ updateError }}</p>
+      <div class="update-actions">
+        <button class="btn-green legal-btn" @click="doUpdate" :disabled="updateDownloading">{{ updateDownloading ? '下载中…' : (updateInfo.platform === 'android' ? '立即下载更新' : '立即更新') }}</button>
+        <button class="btn-outline update-later" v-if="!updateInfo.forced" @click="dismissUpdate" :disabled="updateDownloading">稍后再说</button>
+      </div>
+      <p class="update-note" v-if="updateInfo.forced">此版本为必需更新，无法跳过。</p>
+    </div>
+  </div>
+
+  <!-- 首次启动：版权与使用声明 -->
+  <div class="legal-mask" v-if="showLegal">
+    <div class="legal-modal">
+      <div class="legal-logo">✦</div>
+      <h3>使用前请阅读</h3>
+      <div class="legal-body">
+        <p>星河音乐仅用于个人学习、研究与技术交流，<strong>禁止商业使用、二次分发或对外公开部署/提供服务</strong>。</p>
+        <p>本软件不存储、不提供任何音乐内容；搜索、歌词与播放链接均来自第三方公开网络接口，版权归原权利人所有。请遵守当地法律法规，尊重版权，支持正版。</p>
+        <p>自定义音源脚本会在本机执行并可访问网络（已限制本机与内网地址），请仅导入可信来源；由此产生的风险由使用者自行承担。</p>
+        <p>如权利人认为本项目侵犯您的合法权益，请通过项目仓库 Issues 联系，我们将在核实后尽快处理。</p>
+      </div>
+      <button class="btn-green legal-btn" @click="acceptLegal">我已阅读并同意，继续使用</button>
+    </div>
+  </div>
+
   <transition name="fade"><div class="toast" v-if="toast">{{ toast }}</div></transition>
 </div>
 </div>
 
 <script src="vendor/vue.global.prod.js"></script>
-<script src="embedded-api.js"></script>
-<script src="app.js"></script>
+<script src="embedded-api.js?v=3.5.0"></script>
+<script src="app.js?v=3.5.0"></script>
 </body>
 </html>

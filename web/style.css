@@ -458,3 +458,61 @@ img{-webkit-user-drag:none}
   .content{padding:10px 10px 78px}
   .topbar{padding:0 8px}
 }
+
+/* 使用声明弹窗与音源安全提示 */
+.legal-mask{position:fixed;inset:0;background:rgba(20,35,28,.55);z-index:300;display:flex;align-items:center;justify-content:center;padding:24px}
+.legal-modal{width:min(520px,100%);max-height:86vh;overflow:auto;background:var(--bg,#fff);color:var(--text,#222);border-radius:18px;padding:26px 26px 22px;box-shadow:0 18px 50px rgba(0,0,0,.25);text-align:left}
+.legal-logo{width:42px;height:42px;border-radius:12px;background:var(--green,#29c07a);color:#fff;display:flex;align-items:center;justify-content:center;font-size:22px;margin-bottom:10px}
+.legal-modal h3{margin:0 0 12px;font-size:17px}
+.legal-body p{margin:0 0 10px;font-size:13px;line-height:1.75;color:var(--text,#333)}
+.legal-body strong{color:var(--green,#1e9e63)}
+.legal-btn{width:100%;margin-top:10px;padding:11px 16px;border-radius:12px;font-size:14px}
+.src-warn{margin:10px 0 0;font-size:12px;line-height:1.65;color:#b4690e;background:rgba(255,170,60,.12);border-radius:8px;padding:8px 10px}
+.theme-dark .legal-modal{background:var(--bg-soft,#1d2420);color:var(--text,#eee)}
+.theme-dark .src-warn{color:#f0b25a;background:rgba(255,170,60,.1)}
+@media (max-width:720px){.legal-mask{padding:16px}.legal-modal{padding:20px 18px 16px}}
+
+/* 版本更新弹窗 */
+.update-mask{z-index:280}
+.update-modal .legal-logo{background:var(--green,#29c07a);font-size:24px;font-weight:700}
+.update-notes{white-space:pre-line;font-size:12.5px;line-height:1.75;color:var(--text,#333);background:rgba(41,192,122,.08);border-radius:10px;padding:10px 12px;margin:4px 0 10px;max-height:220px;overflow:auto}
+.update-route{font-size:12px;color:var(--muted,#888);margin:6px 0 0}
+.update-actions{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.update-actions .legal-btn{margin-top:0}
+.update-later{width:100%;padding:10px 16px;border-radius:12px;font-size:14px}
+.update-progress-wrap{margin-top:8px}
+.update-progress{height:8px;border-radius:6px;background:rgba(0,0,0,.08);overflow:hidden}
+.update-progress-bar{height:100%;background:var(--green,#29c07a);transition:width .2s}
+.update-progress-txt{font-size:12px;color:var(--muted,#888);margin-top:6px}
+.update-error{font-size:12px;color:#d9534f;margin:8px 0 0;line-height:1.6}
+.update-note{font-size:12px;color:var(--muted,#888);margin:8px 0 0;text-align:center}
+.update-check-btn{margin-top:12px;padding:8px 14px;border-radius:10px;font-size:13px}
+
+/* ---------- v3.4.0：多平台歌单 / 聚合搜索 / 桌面歌词入口 ---------- */
+.plat-tag{color:#4a90e2;font-weight:600}
+.hall-platforms{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.hall-platforms span{padding:5px 14px;border:1px solid var(--line);border-radius:16px;font-size:12px;color:var(--muted);cursor:pointer;background:var(--bg-soft);transition:.15s;user-select:none}
+.hall-platforms span:hover{color:var(--green-d);border-color:var(--green)}
+.hall-platforms span.on{background:var(--green-l);color:var(--green-d);border-color:var(--green);font-weight:600}
+.hall-toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.hall-home-tab{font-size:12px;color:var(--muted)}
+.hall-loading{font-size:12px;color:var(--green-d)}
+.ver-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:4px 0 6px}
+.ver-row .update-check-btn{margin-top:0;padding:6px 12px}
+.pa-btn.dl-btn,.fs-mode-btn.dl-btn{font-size:12px;font-weight:700;line-height:1}
+.pa-btn.dl-btn.on{color:var(--green-d);background:var(--green-l)}
+.fs-mode-btn.dl-btn.on{color:var(--green-d)}
+
+/* ---------- v3.5.0：桌面歌词字号 / 主题颜色设置 ---------- */
+.lyric-style-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:8px 0 4px}
+.lyric-style-label{font-size:12px;color:#5f6a64;flex:0 0 60px}
+.lyric-size-range{width:200px;accent-color:var(--green)}
+.lyric-size-val{font-size:11px;color:var(--muted);min-width:42px}
+.lyric-swatches{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.lyric-swatch{width:22px;height:22px;border-radius:50%;cursor:pointer;border:2px solid transparent;box-shadow:inset 0 0 0 1px rgba(0,0,0,.08);transition:transform .12s,border-color .12s;position:relative;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box}
+.lyric-swatch:hover{transform:scale(1.08)}
+.lyric-swatch.on{border-color:var(--text);box-shadow:0 0 0 2px var(--bg),0 0 0 3px var(--green)}
+.lyric-swatch.follow{width:auto;height:22px;border-radius:11px;padding:0 9px;font-size:11px;color:var(--muted);background:var(--bg-soft);border:1px solid var(--line)}
+.lyric-swatch.follow.on{color:var(--green-d);border-color:var(--green);background:var(--green-l);font-weight:600;box-shadow:none}
+.lyric-swatch.custom{background:conic-gradient(#f87171,#facc15,#3ec98a,#22d3ee,#a78bfa,#f472b6,#f87171);overflow:hidden}
+.lyric-swatch.custom input{position:absolute;inset:-4px;width:30px;height:30px;opacity:0;cursor:pointer;padding:0;border:0}

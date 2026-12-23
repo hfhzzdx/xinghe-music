@@ -1,0 +1,77 @@
+html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: transparent; overflow: hidden; }
+body { font-family: "Microsoft YaHei", "PingFang SC", -apple-system, "Segoe UI", sans-serif; color: #fff; user-select: none; -webkit-font-smoothing: antialiased; }
+
+/* 整体随 --fs（字号）缩放：左上显示当前歌词，右下显示下一句 */
+.wrap {
+  position: relative; box-sizing: border-box; width: calc(100% - 12px); height: calc(100% - 12px); margin: 6px;
+  font-size: var(--fs, 26px);
+  display: flex; flex-direction: column; justify-content: space-between; gap: 6px;
+  padding: 12px 18px 11px 20px;
+  border-radius: 18px; overflow: hidden;
+  background: linear-gradient(135deg, rgba(17, 22, 20, .92), rgba(24, 31, 27, .86));
+  border: 1px solid rgba(255, 255, 255, .13);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, .38), inset 0 1px 0 rgba(255, 255, 255, .08);
+  backdrop-filter: blur(18px) saturate(1.15);
+  -webkit-app-region: drag;
+}
+.glow {
+  position: absolute; left: -50px; bottom: -90px; width: 240px; height: 240px; border-radius: 50%;
+  background: var(--accent, #3ec98a); filter: blur(72px); opacity: .3; pointer-events: none; transition: background .3s;
+}
+.top { position: relative; z-index: 1; flex: 1; min-height: 0; display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+.now { flex: 1; min-width: 0; text-align: left; overflow: hidden; }
+.meta { display: flex; align-items: baseline; gap: 8px; font-size: .42em; line-height: 1.3; color: rgba(255, 255, 255, .55); margin-bottom: 3px; white-space: nowrap; overflow: hidden; }
+.meta .song { max-width: 62%; overflow: hidden; text-overflow: ellipsis; }
+.meta .artist { overflow: hidden; text-overflow: ellipsis; }
+.meta .artist::before { content: "—"; margin-right: 6px; opacity: .55; }
+.meta .artist:empty::before { content: ""; margin: 0; }
+
+.line {
+  font-size: 1em; font-weight: 800; line-height: 1.24; letter-spacing: .5px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  color: var(--accent, #3ec98a);
+  text-shadow: 0 0 24px color-mix(in srgb, var(--accent, #3ec98a) 42%, transparent);
+  transform-origin: 100% 100%;
+  transition: color .25s, text-shadow .25s;
+}
+.line.inactive { color: rgba(255, 255, 255, .62); font-weight: 500; text-shadow: none; }
+/* 下一句提升到左上时：从右下方向滑入并放大到位 */
+.line.lift { animation: liftIn .42s cubic-bezier(.2, .85, .25, 1); }
+@keyframes liftIn {
+  0% { opacity: 0; transform: translate(38px, 26px) scale(.8); filter: blur(2px); }
+  55% { opacity: 1; }
+  100% { opacity: 1; transform: translate(0, 0) scale(1); filter: blur(0); }
+}
+
+.trans { font-size: .5em; line-height: 1.38; color: rgba(255, 255, 255, .78); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.trans:empty { display: none; }
+
+.actions { position: relative; z-index: 2; flex: 0 0 auto; display: flex; align-items: center; gap: 2px; margin: -4px -6px 0 0; opacity: .42; transition: opacity .18s; -webkit-app-region: no-drag; }
+.wrap:hover .actions { opacity: 1; }
+.actions button {
+  width: 28px; height: 28px; border: 0; border-radius: 50%; background: transparent; color: #fff; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; padding: 0; transition: background .15s, transform .15s;
+}
+.actions button:hover { background: rgba(255, 255, 255, .16); }
+.actions button:active { transform: scale(.92); }
+#close { opacity: .55; }
+#close:hover { opacity: 1; }
+.ico-pause { display: none; }
+body.playing .ico-play { display: none; }
+body.playing .ico-pause { display: block; }
+
+.bottom { position: relative; z-index: 1; display: flex; justify-content: flex-end; align-items: flex-end; min-width: 0; }
+.next {
+  max-width: 94%; font-size: .5em; line-height: 1.38; color: rgba(255, 255, 255, .48);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right;
+}
+.next:empty { display: none; }
+.next.swap { animation: nextIn .42s cubic-bezier(.2, .85, .25, 1); }
+@keyframes nextIn {
+  0% { opacity: 0; transform: translateY(8px); }
+  100% { opacity: 1; transform: none; }
+}
+
+@media (max-width: 520px) {
+  .actions { display: none; }
+}

@@ -3,7 +3,7 @@
  * 启动时自动拉起内置代理服务（子进程），随机端口，加载前端。
  */
 'use strict'
-const { app, BrowserWindow, ipcMain, dialog, Tray, Menu, shell, powerSaveBlocker } = require('electron')
+const { app, BrowserWindow, ipcMain, dialog, Tray, Menu, shell, powerSaveBlocker, screen } = require('electron')
 const path = require('path')
 const fs = require('fs')
 const { spawn } = require('child_process')
@@ -13,6 +13,9 @@ let tray = null
 let serverProc = null
 let serverPort = 0
 let mainWindow = null
+let lyricsWin = null
+let lyricsPayload = null
+let lyricsSaveTimer = null
 
 function isDev() { return !app.isPackaged }
 
@@ -47,10 +50,36 @@ function startServer(port) {
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', XINGHE_HOST: '127.0.0.1', XINGHE_DATA_DIR: dataDir },
     stdio: ['ignore', 'pipe', 'pipe']
   })
+  const thisProc = serverProc
   serverProc.stdout.on('data', d => console.log('[server]', d.toString().trim()))
   serverProc.stderr.on('data', d => console.error('[server:err]', d.toString().trim()))
-  serverProc.on('exit', code => console.log('[server] 退出 code=' + code))
+  serverProc.on('exit', (code) => {
+    console.log('[server] 退出 code=' + code)
+    if (serverProc !== thisProc) return // 主动停止（退出应用/关闭窗口）
+    serverProc = null
+    if (app.isQuitting) return
+    // 非预期退出（例如第三方音源脚本异常导致）：自动在同端口重启服务并刷新页面，避免白屏卡死
+    const now = Date.now()
+    restartTimes = restartTimes.filter(t => now - t < 60000)
+    if (restartTimes.length >= 5) { console.error('[server] 一分钟内频繁退出，停止自动重启'); return }
+    restartTimes.push(now)
+    setTimeout(async () => {
+      if (app.isQuitting || serverProc) return
+      startServer(port)
+      if (await waitHealth(port)) {
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.loadURL(`http://127.0.0.1:${port}/`)
+      }
+    }, 800)
+  })
 }
+
+// 主动停止内置服务（不让上面的退出监听触发自动重启）
+function stopServer() {
+  const p = serverProc
+  serverProc = null
+  if (p) { try { p.kill() } catch (e) { /* 忽略 */ } }
+}
+let restartTimes = []
 
 async function waitHealth(port, tries) {
   tries = tries || 40
@@ -77,7 +106,7 @@ async function createWindow() {
     title: '星河音乐',
     autoHideMenuBar: true, // 隐藏默认菜单栏（File/Edit/View/Window/Help）
     webPreferences: {
-      nodeIntegration: false, contextIsolation: true, webSecurity: false,
+      nodeIntegration: false, contextIsolation: true, webSecurity: true,
       // 关闭后台节流：最小化/隐藏到托盘时也保持定时器正常，卡顿后才能自动换源续播
       backgroundThrottling: false,
       preload: path.join(__dirname, 'preload.js')
@@ -88,6 +117,14 @@ async function createWindow() {
   mainWindow.setMenuBarVisibility(false)
   // 同源加载：前端与 API 同一端口，无需 CORS 配置
   mainWindow.loadURL(`http://127.0.0.1:${port}/`)
+  // 导航安全：禁止打开新窗口与跳转到外部站点，只允许本地服务地址
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  mainWindow.webContents.on('will-navigate', (e, url) => {
+    try {
+      const u = new URL(url)
+      if ((u.hostname !== '127.0.0.1' && u.hostname !== 'localhost') || u.protocol !== 'http:') e.preventDefault()
+    } catch (er) { e.preventDefault() }
+  })
   // 关闭窗口时最小化到托盘（可配置），否则退出
   mainWindow.on('close', (e) => {
     const minToTray = loadMinToTray()
@@ -107,6 +144,160 @@ function loadMinToTray() {
   } catch (e) {}
   return false
 }
+
+// ---------- 桌面歌词悬浮窗（无边框、透明、置顶、可拖动，位置记忆） ----------
+function sanitizeLyrics(p) {
+  p = p && typeof p === 'object' ? p : {}
+  const cut = (v, n) => String(v == null ? '' : v).slice(0, n || 300)
+  return {
+    active: !!p.active,
+    song: cut(p.song, 120), artist: cut(p.artist, 120),
+    line: cut(p.line, 300), trans: cut(p.trans, 300), next: cut(p.next, 300),
+    playing: !!p.playing,
+    size: Math.max(16, Math.min(48, Math.round(Number(p.size) || 26))),
+    accent: /^#[0-9a-fA-F]{3,8}$/.test(String(p.accent || '')) ? String(p.accent) : '#3ec98a'
+  }
+}
+function clampLyricsPos(pos, width, height) {
+  let x = pos && Number.isFinite(pos.x) ? pos.x : null
+  let y = pos && Number.isFinite(pos.y) ? pos.y : null
+  let w = pos && Number.isFinite(pos.width) ? Math.max(360, Math.min(1400, pos.width)) : width
+  let h = pos && Number.isFinite(pos.height) ? Math.max(96, Math.min(300, pos.height)) : height
+  if (x == null || y == null) {
+    const wa = screen.getPrimaryDisplay().workArea
+    x = Math.round(wa.x + (wa.width - w) / 2)
+    y = Math.round(wa.y + wa.height - h - 76)
+  } else {
+    // 多显示器/分辨率变化后仍保证窗口至少有一部分可见
+    const displays = screen.getAllDisplays()
+    const visible = displays.some(d => {
+      const a = d.workArea
+      return x + w > a.x + 60 && x < a.x + a.width - 60 && y + h > a.y + 20 && y < a.y + a.height - 20
+    })
+    if (!visible) {
+      const wa = screen.getPrimaryDisplay().workArea
+      x = Math.round(wa.x + (wa.width - w) / 2)
+      y = Math.round(wa.y + wa.height - h - 76)
+    }
+  }
+  return { x: Math.round(x), y: Math.round(y), width: Math.round(w), height: Math.round(h) }
+}
+let lastLyricsSize = 0
+// 字号变大时自动保证窗口高度足够（只增高不缩小，用户手动拉大过的尺寸保持不变）
+function ensureLyricsHeight(size) {
+  if (!lyricsWin || lyricsWin.isDestroyed()) return
+  const minH = Math.min(300, Math.max(110, Math.round((Number(size) || 26) * 2.25 + 64)))
+  try {
+    const b = lyricsWin.getBounds()
+    if (b.height >= minH) return
+    const grow = minH - b.height
+    const area = screen.getDisplayMatching(b).workArea
+    let y = b.y - grow
+    if (y < area.y) y = area.y
+    lyricsWin.setBounds({ x: b.x, y, width: b.width, height: minH })
+  } catch (e) {}
+}
+function openLyricsWindow() {
+  if (lyricsWin && !lyricsWin.isDestroyed()) {
+    if (!lyricsWin.isVisible()) lyricsWin.showInactive()
+    return
+  }
+  const pos = clampLyricsPos(readPref().lyricsPos, 860, 150)
+  lyricsWin = new BrowserWindow({
+    width: pos.width, height: pos.height, x: pos.x, y: pos.y,
+    frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false,
+    alwaysOnTop: true, skipTaskbar: true, resizable: true, minimizable: false, maximizable: false, fullscreenable: false,
+    show: false, title: '星河音乐 · 桌面歌词',
+    webPreferences: {
+      preload: path.join(__dirname, 'lyrics-preload.js'),
+      contextIsolation: true, nodeIntegration: false, webSecurity: true, backgroundThrottling: false
+    }
+  })
+  try { lyricsWin.setAlwaysOnTop(true, 'screen-saver') } catch (e) { /* 旧系统忽略 */ }
+  try { lyricsWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }) } catch (e) {}
+  try { lyricsWin.setMenuBarVisibility(false) } catch (e) {}
+  lyricsWin.loadFile(path.join(__dirname, 'lyrics.html'))
+  lyricsWin.once('ready-to-show', () => {
+    if (lyricsWin && !lyricsWin.isDestroyed()) lyricsWin.showInactive()
+    lastLyricsSize = lyricsPayload ? lyricsPayload.size : 0
+    ensureLyricsHeight(lyricsPayload ? lyricsPayload.size : 26)
+    if (lyricsPayload && lyricsWin && !lyricsWin.isDestroyed()) {
+      try { lyricsWin.webContents.send('lyrics-data', lyricsPayload) } catch (e) {}
+    }
+  })
+  const persistPos = () => {
+    clearTimeout(lyricsSaveTimer)
+    lyricsSaveTimer = setTimeout(() => {
+      if (!lyricsWin || lyricsWin.isDestroyed()) return
+      try {
+        const b = lyricsWin.getBounds()
+        writePref({ lyricsPos: { x: b.x, y: b.y, width: b.width, height: b.height } })
+      } catch (e) {}
+    }, 400)
+  }
+  lyricsWin.on('move', persistPos)
+  lyricsWin.on('resize', persistPos)
+  lyricsWin.on('closed', () => {
+    const wasQuitting = app.isQuitting
+    lyricsWin = null
+    clearTimeout(lyricsSaveTimer)
+    if (!wasQuitting && mainWindow && !mainWindow.isDestroyed()) {
+      try { mainWindow.webContents.send('lyrics-state', false) } catch (e) {}
+    }
+  })
+  lyricsWin.webContents.on('will-navigate', (e) => e.preventDefault())
+  lyricsWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+}
+function closeLyricsWindow() {
+  const w = lyricsWin
+  lyricsWin = null
+  if (w && !w.isDestroyed()) { try { w.destroy() } catch (e) {} }
+}
+ipcMain.on('lyrics-toggle', (e, open) => {
+  if (!mainWindow || mainWindow.isDestroyed() || e.sender !== mainWindow.webContents) return
+  if (open) openLyricsWindow()
+  else closeLyricsWindow()
+})
+ipcMain.on('lyrics-update', (e, payload) => {
+  if (!mainWindow || mainWindow.isDestroyed() || e.sender !== mainWindow.webContents) return
+  const prevSize = lyricsPayload ? lyricsPayload.size : 0
+  lyricsPayload = sanitizeLyrics(payload)
+  if (lyricsWin && !lyricsWin.isDestroyed()) {
+    if (lyricsPayload.size !== prevSize || lyricsPayload.size !== lastLyricsSize) {
+      lastLyricsSize = lyricsPayload.size
+      ensureLyricsHeight(lyricsPayload.size)
+    }
+    if (!lyricsWin.webContents.isLoading()) {
+      try { lyricsWin.webContents.send('lyrics-data', lyricsPayload) } catch (er) {}
+    }
+  }
+})
+ipcMain.on('lyrics-ready', (e) => {
+  if (!lyricsWin || e.sender !== lyricsWin.webContents) return
+  if (lyricsPayload) { try { e.sender.send('lyrics-data', lyricsPayload) } catch (er) {} }
+})
+ipcMain.on('lyrics-command', (e, action) => {
+  if (!lyricsWin || e.sender !== lyricsWin.webContents) return
+  const a = String(action || '')
+  if (['prev', 'next', 'toggle'].indexOf(a) < 0) return
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try { mainWindow.webContents.send('lyrics-command', a) } catch (er) {}
+  }
+  if (lyricsWin && !lyricsWin.isDestroyed()) {
+    // 让歌词窗即时给出反馈（播放状态随后由主窗口同步回来）
+    if (a === 'toggle' && lyricsPayload) {
+      lyricsPayload = Object.assign({}, lyricsPayload, { playing: !lyricsPayload.playing })
+      try { lyricsWin.webContents.send('lyrics-data', lyricsPayload) } catch (er) {}
+    }
+  }
+})
+ipcMain.on('lyrics-disable', (e) => {
+  if (!lyricsWin || e.sender !== lyricsWin.webContents) return
+  closeLyricsWindow()
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try { mainWindow.webContents.send('lyrics-state', false) } catch (er) {}
+  }
+})
 
 function createTray() {
   try {
@@ -167,6 +358,98 @@ ipcMain.on('set-playing', (e, playing) => {
       powerBlockerId = -1
     }
   } catch (er) { /* 忽略 */ }
+})
+
+// ---------- 应用内更新（下载更新包 → 校验 sha256 → 启动安装程序） ----------
+function isAllowedUpdateUrl(raw) {
+  try {
+    const u = new URL(String(raw || ''))
+    if (u.protocol !== 'https:') return false
+    const allowed = ['github.com', 'objects.githubusercontent.com', 'raw.githubusercontent.com']
+    const host = u.hostname.toLowerCase()
+    if (allowed.indexOf(host) >= 0) return true
+    if (host === 'gh-proxy.org') {
+      const rest = u.pathname.replace(/^\/+/, '') + (u.search || '')
+      try {
+        const inner = new URL(rest)
+        return inner.protocol === 'https:' && allowed.indexOf(inner.hostname.toLowerCase()) >= 0
+      } catch (e) { return false }
+    }
+    return false
+  } catch (e) { return false }
+}
+
+function downloadUpdateFile(url, dest, onProgress, redirects) {
+  redirects = redirects == null ? 6 : redirects
+  return new Promise((resolve, reject) => {
+    const mod = url.indexOf('https:') === 0 ? require('https') : require('http')
+    const req = mod.get(url, { headers: { 'User-Agent': 'XingheMusic-Updater/1.0', 'Accept': '*/*' } }, (res) => {
+      const code = res.statusCode || 0
+      if (code >= 300 && code < 400 && res.headers.location && redirects > 0) {
+        res.resume()
+        let nextUrl
+        try { nextUrl = new URL(res.headers.location, url).toString() } catch (e) { reject(new Error('更新地址无效')); return }
+        resolve(downloadUpdateFile(nextUrl, dest, onProgress, redirects - 1))
+        return
+      }
+      if (code !== 200) { res.resume(); reject(new Error('下载失败（HTTP ' + code + '）')); return }
+      const total = Number(res.headers['content-length']) || 0
+      let got = 0, done = false
+      const hash = require('crypto').createHash('sha256')
+      const out = fs.createWriteStream(dest)
+      const fail = (err) => {
+        if (done) return
+        done = true
+        try { out.destroy() } catch (e) {}
+        reject(err)
+      }
+      res.on('data', (chunk) => {
+        got += chunk.length
+        if (got > 500 * 1024 * 1024) { try { req.destroy() } catch (e) {}; fail(new Error('更新包过大')); return }
+        hash.update(chunk)
+        if (total && onProgress) onProgress(Math.min(99, Math.round(got / total * 100)))
+      })
+      res.on('error', fail)
+      out.on('error', fail)
+      out.on('finish', () => {
+        if (done) return
+        done = true
+        out.close(() => resolve({ sha256: hash.digest('hex'), size: got }))
+      })
+      res.pipe(out)
+    })
+    req.on('error', reject)
+    req.setTimeout(300000, () => { try { req.destroy(new Error('下载超时')) } catch (e) {} })
+  })
+}
+
+ipcMain.handle('install-update', async (e, opts) => {
+  try {
+    const url = String((opts && opts.url) || '')
+    if (!isAllowedUpdateUrl(url)) return { ok: false, error: '拒绝不受信任的更新地址' }
+    const tmpDir = path.join(app.getPath('temp'), 'xinghe-update')
+    fs.mkdirSync(tmpDir, { recursive: true })
+    const rawName = String((opts && opts.filename) || 'XingheMusic-update.exe')
+    const dest = path.join(tmpDir, rawName.replace(/[^A-Za-z0-9._-]/g, '_'))
+    try { if (fs.existsSync(dest)) fs.unlinkSync(dest) } catch (er) {}
+    const sendProgress = (pct) => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('update-progress', pct)
+    }
+    sendProgress(0)
+    const meta = await downloadUpdateFile(url, dest, sendProgress)
+    const expect = String((opts && opts.sha256) || '').trim().toLowerCase()
+    if (expect && meta.sha256.toLowerCase() !== expect) {
+      try { fs.unlinkSync(dest) } catch (er) {}
+      return { ok: false, error: '更新包校验失败（sha256 不匹配）' }
+    }
+    sendProgress(100)
+    const child = spawn(dest, [], { detached: true, stdio: 'ignore' })
+    child.unref()
+    setTimeout(() => { try { app.isQuitting = true; app.quit() } catch (er) {} }, 1500)
+    return { ok: true, sha256: meta.sha256, size: meta.size }
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || '下载更新失败' }
+  }
 })
 
 // 接收前端偏好设置（最小化到托盘等）
@@ -254,7 +537,7 @@ app.whenReady().then(() => {
 })
 
 app.on('window-all-closed', () => {
-  if (serverProc) { try { serverProc.kill() } catch (e) {} }
+  stopServer()
   if (process.platform !== 'darwin') app.quit()
 })
-app.on('before-quit', () => { if (serverProc) { try { serverProc.kill() } catch (e) {} } })
+app.on('before-quit', () => { app.isQuitting = true; closeLyricsWindow(); stopServer() })
