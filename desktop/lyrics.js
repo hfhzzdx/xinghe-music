@@ -6,11 +6,19 @@
     song: document.getElementById('song'),
     artist: document.getElementById('artist'),
     line: document.getElementById('line'),
+    lineBase: document.getElementById('lineBase'),
+    lineFill: document.getElementById('lineFill'),
     trans: document.getElementById('trans'),
     nextLine: document.getElementById('nextLine')
   }
   var lastLine = null
   var lastNext = null
+  // 播放进度状态：主应用每 500ms 校准一次，歌词窗本地按 rAF 插值实现平滑逐字高亮
+  var state = { active: false, playing: false, time: 0, lineStart: 0, lineEnd: 0, recvAt: 0 }
+  var charInfo = null
+  var lastMeasureKey = ''
+  var measureCanvas = document.createElement('canvas')
+  var measureCtx = measureCanvas.getContext('2d')
 
   function setText(el, v) { if (el) el.textContent = v == null ? '' : String(v) }
   function retrigger(el, cls) {
@@ -27,7 +35,79 @@
     var size = Math.round(Number(v) || 26)
     if (size < 16) size = 16
     if (size > 48) size = 48
-    document.documentElement.style.setProperty('--fs', size + 'px')
+    var next = size + 'px'
+    if (document.documentElement.style.getPropertyValue('--fs') !== next) {
+      document.documentElement.style.setProperty('--fs', next)
+      lastMeasureKey = ''
+    }
+  }
+
+  // 按实际字体测量每个字符宽度（用于把逐字进度换算为填充位置）
+  function measureLine(text) {
+    var cs = els.line ? getComputedStyle(els.line) : null
+    var font = cs ? (cs.font || ((cs.fontWeight || '800') + ' ' + (cs.fontSize || '26px') + ' ' + (cs.fontFamily || 'sans-serif'))) : ''
+    var key = String(text || '') + '|' + font
+    if (charInfo && key === lastMeasureKey) return charInfo
+    var widths = [], total = 0
+    if (measureCtx) {
+      try { measureCtx.font = font } catch (e) {}
+      var chars = Array.from(String(text || ''))
+      for (var i = 0; i < chars.length; i++) {
+        var w = 0
+        try { w = measureCtx.measureText(chars[i]).width || 0 } catch (e) {}
+        widths.push(w)
+        total += w
+      }
+    }
+    charInfo = { widths: widths, total: total || 1 }
+    lastMeasureKey = key
+    return charInfo
+  }
+
+  // 进度 p（0~1）→ 已唱字符累计像素宽度：先把进度映射到字符位置，再按字符宽度累加，使高亮推进与字对齐
+  function computeFilledPx(p, text, maxWidth) {
+    if (p <= 0) return 0
+    var info = measureLine(text)
+    var n = info.widths.length
+    var limit = Math.max(0, Number(maxWidth) || info.total)
+    if (!n) return Math.min(limit, p * limit)
+    var pos = p * n
+    var idx = Math.min(n - 1, Math.floor(pos))
+    var frac = pos - idx
+    var filled = 0
+    for (var i = 0; i < idx; i++) filled += info.widths[i]
+    filled += info.widths[idx] * frac
+    if (p >= 1) filled = info.total
+    // 文本超长被省略号截断时，按实际可见宽度截断填充位置
+    var cap = Math.min(info.total, limit)
+    if (filled > cap) filled = cap
+    if (filled < 0) filled = 0
+    return filled
+  }
+
+  function setFillPx(filledPx) {
+    if (!els.lineFill) return
+    var layerW = els.lineFill.clientWidth || (els.line && els.line.clientWidth) || 1
+    var right = Math.max(0, layerW - Math.max(0, Math.min(layerW, filledPx)))
+    els.lineFill.style.clipPath = 'inset(-6px ' + right.toFixed(2) + 'px -10px -2px)'
+  }
+
+  function updateProgress() {
+    if (!state.active) { setFillPx(0); return }
+    var elapsed = state.time
+    if (state.playing) elapsed += Math.max(0, (performance.now() - state.recvAt) / 1000)
+    var dur = state.lineEnd - state.lineStart
+    var p = dur > 0 ? (elapsed - state.lineStart) / dur : 1
+    if (p < 0) p = 0
+    if (p > 1) p = 1
+    var text = els.lineBase ? els.lineBase.textContent : ''
+    var layerW = els.lineFill ? els.lineFill.clientWidth : 0
+    setFillPx(computeFilledPx(p, text, layerW))
+  }
+
+  function tick() {
+    if (state.active && state.playing) updateProgress()
+    requestAnimationFrame(tick)
   }
 
   function render(d) {
@@ -38,7 +118,8 @@
     if (!d.active) {
       setText(els.song, '星河音乐')
       setText(els.artist, '')
-      setText(els.line, '等待播放…')
+      setText(els.lineBase, '等待播放…')
+      setText(els.lineFill, '等待播放…')
       els.line.classList.add('inactive')
       els.line.classList.remove('lift')
       setText(els.trans, '')
@@ -46,24 +127,39 @@
       els.nextLine.classList.remove('swap')
       lastLine = '等待播放…'
       lastNext = ''
+      state.active = false; state.playing = false; state.time = 0; state.lineStart = 0; state.lineEnd = 0
+      setFillPx(0)
       return
     }
     setText(els.song, d.song || '未知歌曲')
     setText(els.artist, d.artist || '')
     var line = d.line || '♪'
     var inactive = !d.line || line === '暂无歌词' || line === '歌词加载中…' || line === '♪'
-    setText(els.line, line)
+    setText(els.lineBase, line)
+    setText(els.lineFill, line)
     els.line.classList.toggle('inactive', inactive)
-    // 当前句变化 → 从右下方向「提升」到左上区域
-    if (lastLine !== line && !inactive) retrigger(els.line, 'lift')
-    lastLine = line
+    state.active = !inactive
+    state.playing = !!d.playing
+    state.time = Number(d.time) || 0
+    state.lineStart = Number(d.lineStart) || 0
+    state.lineEnd = Number(d.lineEnd) || 0
+    state.recvAt = performance.now()
+    // 当前句变化 → 从右下方向「提升」到左上区域，逐字进度从左上重新开始
+    if (lastLine !== line) {
+      lastLine = line
+      lastMeasureKey = ''
+      if (!inactive) retrigger(els.line, 'lift')
+    }
     setText(els.trans, d.trans || '')
     var nextText = d.next ? ('下一句：' + d.next) : ''
     // 下一句变化 → 淡入右下区域
     if (lastNext !== nextText && nextText && !inactive) retrigger(els.nextLine, 'swap')
     lastNext = nextText
     setText(els.nextLine, nextText)
+    updateProgress()
   }
+
+  requestAnimationFrame(tick)
 
   if (api) {
     api.onData(render)

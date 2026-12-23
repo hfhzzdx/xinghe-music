@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#ffffff">
 <title>星河音乐 · Xinghe Music</title>
-<link rel="stylesheet" href="style.css?v=3.5.1">
+<link rel="stylesheet" href="style.css?v=3.6.0">
 </head>
 <body>
 <div id="app" v-cloak>
@@ -365,7 +365,7 @@
                   </label>
                 </span>
               </div>
-              <div class="set-hint">歌词窗口左上显示当前歌词、右下显示下一句，切换时下一句会提升到左上；可拖动窗口移动、拖动窗口边缘调整大小，字号与位置会自动记忆。</div>
+              <div class="set-hint">歌词窗口左上显示当前歌词并随播放进度逐字高亮，右下显示下一句；一句唱完后下一句提升到左上并从头逐字高亮，右下同步显示新的一句。可拖动窗口移动、拖动边缘调整大小，字号与位置会自动记忆。</div>
             </template>
             <template v-if="isNativeCap">
               <div class="set-subtitle">车载蓝牙歌词</div>
@@ -599,7 +599,7 @@
 </div>
 
 <script src="vendor/vue.global.prod.js"></script>
-<script src="embedded-api.js?v=3.5.1"></script>
-<script src="app.js?v=3.5.1"></script>
+<script src="embedded-api.js?v=3.6.0"></script>
+<script src="app.js?v=3.6.0"></script>
 </body>
 </html>

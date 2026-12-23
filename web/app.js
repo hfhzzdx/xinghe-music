@@ -2,7 +2,7 @@
 const { createApp, ref, computed, onMounted, watch, nextTick } = Vue
 
 // 版本号（发布新版本时与 package.json / 服务端 / 内嵌引擎同步修改）
-const APP_VERSION = '3.5.1'
+const APP_VERSION = '3.6.0'
 // 合规模式：不内置任何音源（含第三方聚合脚本与内置直连源），仅允许用户自行导入合法音源
 const COMPLIANCE_MODE = true
 const UPDATE_MANIFEST_URL = 'https://raw.githubusercontent.com/hfhzzdx/xinghe-music/main/update.json'
@@ -1082,8 +1082,8 @@ const app = createApp({
       if(n)playSong(n,queue.value)
     }
     function cycleMode(){modeIdx.value=(modeIdx.value+1)%modes.length;playMode.value=modeIdx.value;saveAllCfg();savePlayState();showToast('播放模式：'+modeLabel.value)}
-    function onSeek(){if(duration.value){audio.currentTime=seekVal.value;curTime.value=seekVal.value;lastPos=seekVal.value;lastProgressAt=Date.now();savePlayState()}}
-    function onSeekClick(e){if(!duration.value)return;const r=e.currentTarget.getBoundingClientRect();const p=(e.clientX-r.left)/r.width;const t=p*duration.value;audio.currentTime=t;lastPos=t;lastProgressAt=Date.now();savePlayState()}
+    function onSeek(){if(duration.value){audio.currentTime=seekVal.value;curTime.value=seekVal.value;lastPos=seekVal.value;lastProgressAt=Date.now();savePlayState();syncDesktopLyric(true)}}
+    function onSeekClick(e){if(!duration.value)return;const r=e.currentTarget.getBoundingClientRect();const p=(e.clientX-r.left)/r.width;const t=p*duration.value;audio.currentTime=t;lastPos=t;lastProgressAt=Date.now();savePlayState();syncDesktopLyric(true)}
     function applyVolume(){audio.volume=muted.value?0:volume.value;if(playCfg.value.rememberVolume){playCfg.value.defaultVolume=volume.value;saveLS('playCfg',playCfg.value)}}
 
     audio.addEventListener('timeupdate',()=>{
@@ -1172,17 +1172,25 @@ const app = createApp({
       const s = current.value
       let payload
       if(!s){
-        payload = { active:false, song:'', artist:'', line:'', trans:'', next:'', playing:false, accent: desktopLyricColor.value || themeAccent(), size: desktopLyricSize.value }
+        payload = { active:false, song:'', artist:'', line:'', trans:'', next:'', playing:false, accent: desktopLyricColor.value || themeAccent(), size: desktopLyricSize.value, time:0, lineStart:0, lineEnd:0 }
       }else{
         const i = lyricIndex.value
         const cur = i>=0 ? lyrics.value[i] : null
         const nxt = i>=0 ? lyrics.value[i+1] : (lyrics.value[0] || null)
+        const lineStart = cur ? Number(cur.t) || 0 : 0
+        let lineEnd = 0
+        if(cur){
+          if(nxt && Number(nxt.t) > lineStart) lineEnd = Number(nxt.t)
+          else if(duration.value && duration.value > lineStart) lineEnd = duration.value
+          else lineEnd = lineStart + 6
+        }
         payload = {
           active:true, song:s.name||'', artist:s.artists||'',
           line: cur ? (cur.text||'') : (lyricLoading.value ? '歌词加载中…' : (lyrics.value.length ? '♪' : '暂无歌词')),
           trans: (cur && playCfg.value.showTrans) ? (cur.trans||'') : '',
           next: nxt ? (nxt.text||'') : '',
-          playing: !!wantPlaying, accent: desktopLyricColor.value || themeAccent(), size: desktopLyricSize.value
+          playing: !!wantPlaying, accent: desktopLyricColor.value || themeAccent(), size: desktopLyricSize.value,
+          time: Math.round((audio.currentTime || 0) * 100) / 100, lineStart, lineEnd
         }
       }
       const key = JSON.stringify(payload)
@@ -1526,6 +1534,8 @@ const app = createApp({
       if(restorePlayState()) showToast('已恢复上次播放，点击播放继续')
       if(tab.value==='hall') loadPlaylists()
       setInterval(checkServer,30000)
+      // 桌面歌词逐字进度：播放中每 500ms 同步一次播放时间（歌词窗本地插值刷新逐字高亮）
+      setInterval(() => { if(desktopLyricOn.value && wantPlaying) syncDesktopLyric(false) }, 500)
       // 启动后延迟检查更新（不阻塞界面），之后每 6 小时检查一次
       setTimeout(() => { checkUpdate() }, 2500)
       setInterval(() => { checkUpdate() }, 6 * 3600 * 1000)

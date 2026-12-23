@@ -155,7 +155,10 @@ function sanitizeLyrics(p) {
     line: cut(p.line, 300), trans: cut(p.trans, 300), next: cut(p.next, 300),
     playing: !!p.playing,
     size: Math.max(16, Math.min(48, Math.round(Number(p.size) || 26))),
-    accent: /^#[0-9a-fA-F]{3,8}$/.test(String(p.accent || '')) ? String(p.accent) : '#3ec98a'
+    accent: /^#[0-9a-fA-F]{3,8}$/.test(String(p.accent || '')) ? String(p.accent) : '#3ec98a',
+    time: Math.max(0, Math.min(86400, Number(p.time) || 0)),
+    lineStart: Math.max(0, Math.min(86400, Number(p.lineStart) || 0)),
+    lineEnd: Math.max(0, Math.min(86400, Number(p.lineEnd) || 0))
   }
 }
 function clampLyricsPos(pos, width, height) {

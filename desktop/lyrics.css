@@ -1,7 +1,7 @@
 html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: transparent; overflow: hidden; }
 body { font-family: "Microsoft YaHei", "PingFang SC", -apple-system, "Segoe UI", sans-serif; color: #fff; user-select: none; -webkit-font-smoothing: antialiased; }
 
-/* 整体随 --fs（字号）缩放：左上显示当前歌词，右下显示下一句 */
+/* 整体随 --fs（字号）缩放：左上当前歌词（逐字进度高亮），右下下一句 */
 .wrap {
   position: relative; box-sizing: border-box; width: calc(100% - 12px); height: calc(100% - 12px); margin: 6px;
   font-size: var(--fs, 26px);
@@ -26,15 +26,27 @@ body { font-family: "Microsoft YaHei", "PingFang SC", -apple-system, "Segoe UI",
 .meta .artist::before { content: "—"; margin-right: 6px; opacity: .55; }
 .meta .artist:empty::before { content: ""; margin: 0; }
 
+/* 当前歌词：双层叠加，底层白色（未唱），上层主题色（已唱）按播放进度从左向右裁剪填充 */
 .line {
-  font-size: 1em; font-weight: 800; line-height: 1.24; letter-spacing: .5px;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  color: var(--accent, #3ec98a);
-  text-shadow: 0 0 24px color-mix(in srgb, var(--accent, #3ec98a) 42%, transparent);
-  transform-origin: 100% 100%;
-  transition: color .25s, text-shadow .25s;
+  position: relative; font-size: 1em; font-weight: 800; line-height: 1.24; letter-spacing: .5px;
+  white-space: nowrap; overflow: hidden; transform-origin: 100% 100%;
 }
-.line.inactive { color: rgba(255, 255, 255, .62); font-weight: 500; text-shadow: none; }
+.line-layer {
+  display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.line-base {
+  color: rgba(255, 255, 255, .94);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .85), 0 0 2px rgba(0, 0, 0, .7), 0 2px 14px rgba(0, 0, 0, .35);
+}
+.line-fill {
+  position: absolute; left: 0; top: 0; width: 100%; pointer-events: none;
+  color: var(--accent, #3ec98a);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .85), 0 0 2px rgba(0, 0, 0, .6), 0 0 22px color-mix(in srgb, var(--accent, #3ec98a) 45%, transparent);
+  clip-path: inset(-6px 100% -10px -2px);
+  transition: color .25s;
+}
+.line.inactive .line-base { color: rgba(255, 255, 255, .62); font-weight: 500; text-shadow: none; }
+.line.inactive .line-fill { display: none; }
 /* 下一句提升到左上时：从右下方向滑入并放大到位 */
 .line.lift { animation: liftIn .42s cubic-bezier(.2, .85, .25, 1); }
 @keyframes liftIn {
@@ -62,7 +74,7 @@ body.playing .ico-pause { display: block; }
 
 .bottom { position: relative; z-index: 1; display: flex; justify-content: flex-end; align-items: flex-end; min-width: 0; }
 .next {
-  max-width: 94%; font-size: .5em; line-height: 1.38; color: rgba(255, 255, 255, .48);
+  max-width: 94%; font-size: .5em; line-height: 1.38; color: rgba(255, 255, 255, .52);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right;
 }
 .next:empty { display: none; }
