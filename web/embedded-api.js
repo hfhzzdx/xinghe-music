@@ -7,7 +7,7 @@
 (function (global) {
   'use strict'
 
-  const VERSION = '3.1.2'
+  const VERSION = '3.2.0'
   const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'
   const UA_MOBILE = 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36'
 
@@ -277,7 +277,7 @@
   }
 
   // ---------------- 歌词（网易 / QQ / 酷狗兜底） ----------------
-  function normKw(s) { return String(s || '').replace(/\([^)]*\)|（[^）]*）/g, '').replace(/\s+/g, '').replace(/[^\w\u4e00-\u9fa5]/g, '').toLowerCase() }
+  function normKw(s) { return String(s || '').replace(/\([^)]*\)|（[^）]*）/g, '').replace(/\s+/g, '').replace(/[^\p{L}\p{N}]/gu, '').toLowerCase() }
   function titleMatch(a, b) { const x = normKw(a), y = normKw(b); return !x || !y || x.indexOf(y) >= 0 || y.indexOf(x) >= 0 }
   function artistMatch(target, item) {
     const x = normKw(target).replace(/_/g, '')
@@ -404,7 +404,7 @@
     return null
   }
   // 解析歌词：网易直取/精确匹配 → QQ 官方 → 酷狗兜底，任一路径有非空歌词即返回
-  async function getLyric(song) {
+  async function getLyricBase(song) {
     const platform = song.platform || 'wy'
     const idStr = String(song.id || '')
     // 1) 网易歌曲：数字 id 直取
@@ -445,6 +445,109 @@
       } catch (e) { /* 无歌词 */ }
     }
     return { lyric: '', tlyric: '', matched: null }
+  }
+
+  // ---------------- 多语种歌词中文译文补全 ----------------
+  // 主歌词来自 QQ / 酷狗等来源时常缺译文（或只有英文歌有译文）：用网易云同名原曲的译文，
+  // 按「原文行文本」对齐后补到主歌词的时间轴上（不依赖两边时间戳一致）
+  function parseLrcLines(text) {
+    const out = []
+    const re = /\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g
+    String(text || '').split(/\r?\n/).forEach(line => {
+      const times = []; let m; re.lastIndex = 0
+      while ((m = re.exec(line))) {
+        const min = +m[1], sec = +m[2]
+        let frac = 0
+        if (m[3]) frac = m[3].length >= 3 ? +m[3] / 1000 : +m[3] / 100
+        times.push(min * 60 + sec + frac)
+      }
+      const txt = line.replace(re, '').trim()
+      if (!txt || !times.length) return
+      times.forEach(t => out.push({ t, text: txt }))
+    })
+    return out.sort((a, b) => a.t - b.t)
+  }
+  function lyricLineKey(s) {
+    try { return String(s || '').toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '') }
+    catch (e) { return String(s || '').toLowerCase().replace(/\s+/g, '') }
+  }
+  function buildAlignedTlyric(mainLyric, wyLrc, wyTrans) {
+    const main = parseLrcLines(mainLyric)
+    const wl = parseLrcLines(wyLrc)
+    const wt = parseLrcLines(wyTrans)
+    if (!main.length || !wl.length || !wt.length) return ''
+    const map = new Map()
+    for (const w of wl) {
+      let best = '', bd = 0.35
+      for (const t of wt) { const d = Math.abs(t.t - w.t); if (d < bd) { bd = d; best = t.text } }
+      if (!best || best === w.text) continue
+      const k = lyricLineKey(w.text)
+      if (k && !map.has(k)) map.set(k, best)
+    }
+    if (!map.size) return ''
+    const picked = []
+    for (const m of main) {
+      const tr = map.get(lyricLineKey(m.text))
+      if (!tr || tr === m.text) continue
+      const mm = Math.floor(m.t / 60), ss = m.t - mm * 60
+      picked.push('[' + String(mm).padStart(2, '0') + ':' + ss.toFixed(3).padStart(6, '0') + ']' + tr)
+    }
+    if (picked.length < 2 || picked.length < main.length * 0.2) return ''
+    return picked.join('\n')
+  }
+  async function wyTransFallback(song) {
+    const target = normKw(song.name)
+    if (!target) return null
+    const qs = []
+    const withArtist = (song.name + ' ' + (song.artists || '')).trim()
+    if (withArtist) qs.push(withArtist)
+    if (song.name && song.name !== withArtist) qs.push(song.name)
+    const seen = new Set(); const all = []
+    for (const q of qs) {
+      try {
+        const r = await wySearch(q, 15)
+        for (const s of (r.songs || [])) if (!seen.has(s.id)) { seen.add(s.id); all.push(s) }
+      } catch (e) { /* 下一个关键词 */ }
+      if (all.filter(x => normKw(x.name) === target).length >= 4) break
+    }
+    const dur = Number(song.duration) || 0
+    const cands = all.filter(s => {
+      if (isJunkSong(s)) return false
+      if (normKw(s.name) !== target) return false
+      if (dur && s.duration) {
+        const diff = Math.abs(Number(s.duration) - dur)
+        if (diff > Math.max(25, dur * 0.2)) return false
+      }
+      return true
+    }).map(s => {
+      let sc = 0
+      if (song.artists && artistMatch(song.artists, s.artists)) sc += 8
+      if (dur && s.duration) {
+        const diff = Math.abs(Number(s.duration) - dur)
+        sc += diff <= 3 ? 6 : diff <= 10 ? 3 : 0
+      }
+      return { s, sc }
+    }).sort((a, b) => b.sc - a.sc)
+    for (const { s } of cands.slice(0, 6)) {
+      try {
+        const r = await wyLyricById(String(s.id))
+        if (r.lyric && r.lyric.trim() && r.tlyric && r.tlyric.trim()) return r
+      } catch (e) { /* 试下一首 */ }
+    }
+    return null
+  }
+  async function getLyric(song) {
+    const res = await getLyricBase(song)
+    if (res && res.lyric && !(res.tlyric && res.tlyric.trim())) {
+      try {
+        const tr = await wyTransFallback(song)
+        if (tr) {
+          const aligned = buildAlignedTlyric(res.lyric, tr.lyric, tr.tlyric)
+          if (aligned) res.tlyric = aligned
+        }
+      } catch (e) { /* 无译文 */ }
+    }
+    return res
   }
 
   // ---------------- 聚合搜索 ----------------

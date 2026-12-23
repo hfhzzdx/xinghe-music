@@ -694,17 +694,41 @@ const app = createApp({
       }}catch(e){}
     }
 
-    // ---------- 播放（断线/缓冲自动换源续播，换源 3 次仍失败则自动下一首） ----------
-    const MAX_SWITCH = 3
+    // ---------- 播放（轮询全部已启用音源，全部无结果才下一首；断线/缓冲自动换源续播） ----------
     const STALL_MS = 8000
     const buffering = ref(false); const bufferingText = ref('')
     let playGen = 0, wantPlaying = false, retryTimer = null
-    let switchCount = 0, failedSources = [], currentSourceName = ''
+    let loadingMedia = false
+    let currentSourceName = ''
     let lastPos = 0, lastProgressAt = 0
     let pendingSwitchPos = 0
+    // 本轮播放的音源轮询顺序（按「音源管理」启用顺序逐个尝试）与当前索引
+    let srcOrder = [], srcIdx = 0
+    // 临时播放（搜索结果单曲）：记录原来的播放上下文，播完/失败后恢复原列表
+    let tempActive = false, tempReturn = null
+    let autoSkipCount = 0, autoSkipping = false
+    let lastStateSaveAt = 0
 
     function setBuffering(on, text){ buffering.value = !!on; bufferingText.value = text || '' }
     function clearRetryTimer(){ retryTimer = null; pendingSwitchPos = 0 }
+    function sourceLabel(key){
+      const b = builtinSources.value.find(x => x.key === key)
+      if (b) return b.name.split(' · ')[0]
+      const c = customSources.value.find(x => 'custom:' + x.id === key)
+      return c ? c.name : key
+    }
+    function buildSourcePlan(){
+      const list = []
+      builtinSources.value.forEach(s => { if (s.enabled) list.push({ use: s.key, name: sourceLabel(s.key) }) })
+      customSources.value.forEach(s => { if (s.enabled) list.push({ use: 'custom:' + s.id, name: s.name }) })
+      return list
+    }
+    function resetSourcePlan(){
+      srcOrder = buildSourcePlan()
+      if (!srcOrder.length) srcOrder = [{ use: buildUseList().join(','), name: '全部音源' }]
+      srcIdx = 0
+      currentSourceName = ''
+    }
     // 待执行的换源（原 setTimeout 在后台/熄屏时会被系统限流甚至冻结，改为由看门狗与原生心跳驱动）
     function runPendingSwitch(){
       if(!retryTimer || Date.now() < retryTimer) return false
@@ -719,44 +743,98 @@ const app = createApp({
       opts = opts || {}
       const p = { id:s.id||'', name:s.name, artists:s.artists||'', album:s.album||'', duration:s.duration||0, platform:s.platform||'wy', quality:quality.value }
       if(opts.refresh) p.refresh = '1'
-      if(failedSources.length) p.exclude = failedSources.join(',')
-      p.use = buildUseList().join(',')
+      p.use = opts.use || buildUseList().join(',')
       return p
     }
+
+    // ---------- 播放状态持久化（重启/升级后恢复「正在播放」与播放列表） ----------
+    function playStateSnapshot(){
+      const base = (tempActive && tempReturn) ? tempReturn : null
+      const q = base ? base.queue : queue.value
+      const c = base ? base.current : current.value
+      const livePos = (audio && !isNaN(audio.currentTime) && audio.currentTime > 0) ? audio.currentTime : lastPos
+      const pos = base ? (base.lastPos || 0) : (livePos || 0)
+      const dur = base ? (base.duration || 0) : (duration.value || (c && c.duration) || 0)
+      const ql = base ? (base.resolvedQuality || '') : resolvedQuality.value
+      if (!c || !c.name) return null
+      return { v:1, queue: Array.isArray(q) ? q.slice(0, 2000) : [c], current: c, pos: Math.round((Number(pos)||0) * 10) / 10, duration: Number(dur) || 0, mode: modeIdx.value, quality: ql, updated: Date.now() }
+    }
+    function savePlayState(){
+      try{
+        const snap = playStateSnapshot()
+        if (!snap) return
+        saveLS('playState', snap)
+        lastStateSaveAt = Date.now()
+      }catch(e){}
+    }
+    function restorePlayState(){
+      try{
+        const st = loadLS('playState', null)
+        if (!st || !st.current || !st.current.name) return false
+        queue.value = Array.isArray(st.queue) && st.queue.length ? st.queue : [st.current]
+        current.value = st.current
+        if (st.mode === 0 || st.mode === 1 || st.mode === 2) { modeIdx.value = st.mode; playMode.value = st.mode }
+        lastPos = Number(st.pos) || 0
+        curTime.value = lastPos
+        seekVal.value = Math.floor(lastPos) || 0
+        duration.value = Number(st.duration) || Number(st.current.duration) || 0
+        resolvedQuality.value = st.quality || '已暂停'
+        wantPlaying = false; playing.value = false
+        lastProgressAt = Date.now()
+        loadLyric(st.current)
+        return true
+      }catch(e){ return false }
+    }
+
     function giveUpPlayback(s, err){
       clearRetryTimer(); setBuffering(false)
       wantPlaying = false; playing.value = false
       resolvedQuality.value = '播放失败'
       publishMedia(true)
+      savePlayState()
       showToast((err && err.message) ? ('播放失败：' + err.message) : '播放失败')
-      // 换源多次仍失败 → 自动切下一首（队列只有一首时不循环重播）
+      try{ audio.pause() }catch(e){}
+      try{ audio.removeAttribute('src'); audio.load() }catch(e){}
+      srcOrder = []; srcIdx = 0; currentSourceName = ''
+      // 临时播放失败 → 回到原来的播放列表继续
+      if(tempActive){
+        if(tempReturn){
+          const r = tempReturn; tempReturn = null; tempActive = false
+          queue.value = r.queue; current.value = r.current
+          lastPos = r.lastPos || 0; curTime.value = lastPos; duration.value = r.duration || 0
+          resolvedQuality.value = r.resolvedQuality || ''
+          loadLyric(r.current)
+          resetSourcePlan()
+          startPlay(r.current, { resumeAt: r.lastPos || 0 })
+        } else {
+          tempActive = false
+        }
+        return
+      }
+      // 全部已启用音源都失败 → 自动切下一首（队列只有一首时不循环重播；整张列表都失败过一轮则停止避免死循环）
       if(playCfg.value.autoNextOnError && queue.value.length > 1){
+        autoSkipCount++
+        if(autoSkipCount >= queue.value.length){ autoSkipCount = 0; autoSkipping = false; return }
         const i = queue.value.findIndex(x => x.name === s.name && x.id === s.id)
         const isLast = i === queue.value.length - 1
-        if(!(isLast && modeIdx.value === 2)) next()
+        if(!(isLast && modeIdx.value === 2)){ autoSkipping = true; next() }
       }
     }
     function switchSourceForPlay(s, err, resumeAt){
       if(!wantPlaying || !s || current.value !== s) return
-      if(retryTimer) return
-      // 解析阶段就失败：说明当前启用的音源都无法解析该曲，直接按失败处理（不重复请求）
-      if(!currentSourceName){
-        giveUpPlayback(s, err || new Error('没有可用的音源'))
-        return
-      }
-      // 记录当前失败/卡顿的音源，下次解析时排除并换源
-      if(currentSourceName && failedSources.indexOf(currentSourceName) < 0) failedSources.push(currentSourceName)
+      if(retryTimer || loadingMedia) return
+      // 当前音源失败/卡顿 → 轮询下一个已启用音源；全部音源都失败才放弃本曲（自动下一首）
+      if(srcIdx < 0) srcIdx = 0
+      srcIdx++
       currentSourceName = ''
-      const msg = (err && err.message) || ''
-      if(/没有可用的音源|所有音源均失败/.test(msg) || switchCount >= MAX_SWITCH){
-        giveUpPlayback(s, new Error(switchCount >= MAX_SWITCH ? '已切换多个音源仍无法播放' : '没有更多可用音源'))
+      if(srcIdx >= srcOrder.length){
+        giveUpPlayback(s, err || new Error('所有已启用音源均无法播放该歌曲'))
         return
       }
-      switchCount++
       const pos = resumeAt != null ? resumeAt : (lastPos || 0)
-      setBuffering(true, '当前音源异常，正在切换音源（' + switchCount + '/' + MAX_SWITCH + '）…')
+      setBuffering(true, '当前音源异常，正在切换音源（' + (srcIdx + 1) + '/' + srcOrder.length + '）：' + (srcOrder[srcIdx] ? srcOrder[srcIdx].name : '') + '…')
       pendingSwitchPos = pos
-      retryTimer = Date.now() + 600
+      retryTimer = Date.now() + 500
     }
     async function startPlay(s, opts){
       opts = opts || {}
@@ -767,49 +845,112 @@ const app = createApp({
       publishMedia(true)
       const resumeAt = opts.resumeAt != null ? opts.resumeAt : 0
       if(!opts.silent){ resolvedQuality.value = '正在解析音源…'; setBuffering(false) }
-      if(opts.switching) setBuffering(true, '正在切换音源（' + switchCount + '/' + MAX_SWITCH + '）…')
+      if(!srcOrder.length) resetSourcePlan()
+      loadingMedia = true
+      let lastErr = ''
       try{
-        const d = await api('/api/url', buildUrlParams(s, opts))
-        if(gen !== playGen) return
-        if(d.code !== 0 || !d.data || !d.data.url){
-          switchSourceForPlay(s, new Error((d && d.message) || '无法解析播放链接'), resumeAt)
-          return
-        }
-        currentSourceName = d.data.source || ''
-        resolvedQuality.value = (d.data.quality||'').toUpperCase() + ' · ' + (d.data.source||'')
-        serverOk.value = true
-        audio.src = d.data.url
-        audio.volume = muted.value ? 0 : volume.value
-        if(resumeAt > 0.4){
-          const seekTo = resumeAt
-          const onMeta = () => {
-            if(gen !== playGen) return
-            try{ if(!isFinite(audio.duration) || seekTo < audio.duration - 0.5) audio.currentTime = seekTo }catch(e){}
+        while(srcIdx < srcOrder.length){
+          const cur = srcOrder[srcIdx]
+          if(srcOrder.length > 1) setBuffering(true, '正在尝试音源（' + (srcIdx + 1) + '/' + srcOrder.length + '）：' + cur.name + '…')
+          lastProgressAt = Date.now()
+          let d
+          try{
+            d = await api('/api/url', buildUrlParams(s, { use: cur.use, refresh: (opts.refresh || srcIdx > 0) ? '1' : '' }))
+          }catch(e){ d = { code: -1, message: (e && e.message) || '网络异常' } }
+          if(gen !== playGen) return
+          if(d.code !== 0 || !d.data || !d.data.url){
+            lastErr = (d && d.message) || '无法解析播放链接'
+            srcIdx++; continue
           }
-          audio.addEventListener('loadedmetadata', onMeta, { once:true })
-        }
-        await audio.play()
-        if(gen !== playGen) return
-        playing.value = true
-        lastPos = audio.currentTime || resumeAt
-        lastProgressAt = Date.now()
-        setBuffering(false)
-      }catch(err){
-        if(gen !== playGen) return
-        if(err && err.name === 'NotAllowedError'){
-          wantPlaying = false; playing.value = false; setBuffering(false)
-          resolvedQuality.value = '点击播放'
+          currentSourceName = d.data.source || cur.name
+          resolvedQuality.value = (d.data.quality||'').toUpperCase() + ' · ' + (d.data.source||'')
+          serverOk.value = true
+          audio.src = d.data.url
+          audio.volume = muted.value ? 0 : volume.value
+          if(resumeAt > 0.4){
+            const seekTo = resumeAt
+            const onMeta = () => {
+              if(gen !== playGen) return
+              try{ if(!isFinite(audio.duration) || seekTo < audio.duration - 0.5) audio.currentTime = seekTo }catch(e){}
+            }
+            audio.addEventListener('loadedmetadata', onMeta, { once:true })
+          }
+          try{
+            await audio.play()
+          }catch(err){
+            if(gen !== playGen) return
+            if(err && err.name === 'NotAllowedError'){
+              wantPlaying = false; playing.value = false; setBuffering(false)
+              resolvedQuality.value = '点击播放'
+              return
+            }
+            lastErr = (err && err.message) || '音频加载失败'
+            srcIdx++; continue
+          }
+          if(gen !== playGen) return
+          playing.value = true
+          autoSkipCount = 0
+          lastPos = audio.currentTime || resumeAt
+          lastProgressAt = Date.now()
+          setBuffering(false)
+          savePlayState()
           return
         }
-        switchSourceForPlay(s, err, resumeAt)
+      } finally {
+        if(gen === playGen) loadingMedia = false
       }
+      if(gen !== playGen) return
+      // 所有已启用音源都无结果 → 放弃本曲（自动下一首）
+      giveUpPlayback(s, new Error(lastErr || '所有已启用音源均无法播放该歌曲'))
     }
     async function playSong(s,list){
+      if(!autoSkipping) autoSkipCount = 0
+      autoSkipping = false
+      tempActive = false; tempReturn = null
       current.value=s;queue.value=list||[s]
-      switchCount = 0; failedSources = []; currentSourceName = ''; lastPos = 0
+      currentSourceName = ''; lastPos = 0; srcOrder = []; srcIdx = 0
       addHistorySong(s)
       loadLyric(s)
+      resetSourcePlan()
       await startPlay(s, { resumeAt: 0 })
+    }
+    // 搜索结果单曲「临时播放」：不覆盖原播放列表，播完/失败/下一首时回到原来的列表
+    async function playTemp(s){
+      if(!tempActive){
+        tempReturn = (current.value && queue.value && queue.value.length) ? {
+          queue: queue.value.slice(), current: current.value,
+          lastPos: Math.max(0, lastPos || (audio.currentTime || 0)),
+          duration: duration.value || current.value.duration || 0,
+          resolvedQuality: resolvedQuality.value || ''
+        } : null
+        showToast(tempReturn ? '临时播放，播完继续原列表' : '临时播放')
+      }
+      tempActive = true
+      current.value = s; queue.value = [s]
+      currentSourceName = ''; lastPos = 0; srcOrder = []; srcIdx = 0
+      addHistorySong(s)
+      loadLyric(s)
+      resetSourcePlan()
+      await startPlay(s, { resumeAt: 0 })
+    }
+    // 从临时播放回到原播放列表：mode = 'resume'（原曲续播）| 'next' | 'prev'
+    function leaveTempPlayback(mode){
+      const r = tempReturn
+      tempReturn = null; tempActive = false
+      if(!r || !r.current || !r.queue || !r.queue.length) return false
+      if(mode === 'next' || mode === 'prev'){
+        const i = r.queue.findIndex(x => x.name === r.current.name && x.id === r.current.id)
+        const n = mode === 'next' ? r.queue[(i + 1) % r.queue.length] : r.queue[(i - 1 + r.queue.length) % r.queue.length]
+        if(n) playSong(n, r.queue)
+        return true
+      }
+      queue.value = r.queue; current.value = r.current
+      lastPos = r.lastPos || 0; curTime.value = lastPos; duration.value = r.duration || 0
+      resolvedQuality.value = r.resolvedQuality || ''
+      loadLyric(r.current)
+      resetSourcePlan()
+      startPlay(r.current, { resumeAt: r.lastPos || 0 })
+      return true
     }
     function togglePlay(){
       if(!current.value)return
@@ -818,6 +959,7 @@ const app = createApp({
         clearRetryTimer(); setBuffering(false)
         try{ audio.pause() }catch(e){}
         publishMedia(true)
+        savePlayState()
       }else{
         wantPlaying=true; playing.value=true
         if(audio.src && !audio.error){
@@ -829,6 +971,7 @@ const app = createApp({
       }
     }
     function next(){
+      if(tempActive && tempReturn){ leaveTempPlayback('next'); return }
       if(!queue.value.length)return
       const i=queue.value.findIndex(x=>x.name===current.value.name&&x.id===current.value.id)
       let n
@@ -838,14 +981,15 @@ const app = createApp({
       if(n)playSong(n,queue.value)
     }
     function prev(){
+      if(tempActive && tempReturn){ leaveTempPlayback('prev'); return }
       if(!queue.value.length)return
       const i=queue.value.findIndex(x=>x.name===current.value.name&&x.id===current.value.id)
       const n=queue.value[(i-1+queue.value.length)%queue.value.length]
       if(n)playSong(n,queue.value)
     }
-    function cycleMode(){modeIdx.value=(modeIdx.value+1)%modes.length;playMode.value=modeIdx.value;saveAllCfg();showToast('播放模式：'+modeLabel.value)}
-    function onSeek(){if(duration.value){audio.currentTime=seekVal.value;curTime.value=seekVal.value;lastPos=seekVal.value;lastProgressAt=Date.now()}}
-    function onSeekClick(e){if(!duration.value)return;const r=e.currentTarget.getBoundingClientRect();const p=(e.clientX-r.left)/r.width;const t=p*duration.value;audio.currentTime=t;lastPos=t;lastProgressAt=Date.now()}
+    function cycleMode(){modeIdx.value=(modeIdx.value+1)%modes.length;playMode.value=modeIdx.value;saveAllCfg();savePlayState();showToast('播放模式：'+modeLabel.value)}
+    function onSeek(){if(duration.value){audio.currentTime=seekVal.value;curTime.value=seekVal.value;lastPos=seekVal.value;lastProgressAt=Date.now();savePlayState()}}
+    function onSeekClick(e){if(!duration.value)return;const r=e.currentTarget.getBoundingClientRect();const p=(e.clientX-r.left)/r.width;const t=p*duration.value;audio.currentTime=t;lastPos=t;lastProgressAt=Date.now();savePlayState()}
     function applyVolume(){audio.volume=muted.value?0:volume.value;if(playCfg.value.rememberVolume){playCfg.value.defaultVolume=volume.value;saveLS('playCfg',playCfg.value)}}
 
     audio.addEventListener('timeupdate',()=>{
@@ -854,17 +998,33 @@ const app = createApp({
       if(wantPlaying && !audio.paused && !audio.seeking){
         if(Math.abs(audio.currentTime-lastPos) > 0.05 || Date.now()-lastProgressAt > 2000){
           lastPos=audio.currentTime;lastProgressAt=Date.now()
-          if(buffering.value && !retryTimer) setBuffering(false)
+          if(buffering.value && !retryTimer && !loadingMedia) setBuffering(false)
+          // 定时落盘播放位置，应用被关掉/重启后仍能恢复「正在播放」
+          if(Date.now() - lastStateSaveAt > 6000) savePlayState()
         }
       }
     })
     audio.addEventListener('loadedmetadata',()=>{duration.value=audio.duration||0})
-    audio.addEventListener('playing',()=>{ if(!retryTimer){ setBuffering(false); if(wantPlaying){ playing.value=true; publishMedia(true) } } })
-    audio.addEventListener('canplay',()=>{ if(!retryTimer) setBuffering(false) })
-    audio.addEventListener('waiting',()=>{ if(wantPlaying && !retryTimer) setBuffering(true,'缓冲中…') })
-    audio.addEventListener('ended',()=>{if(modeIdx.value===1){audio.currentTime=0;audio.play()}else next()})
+    audio.addEventListener('playing',()=>{ if(!retryTimer && !loadingMedia){ setBuffering(false); if(wantPlaying){ playing.value=true; publishMedia(true) } } })
+    audio.addEventListener('canplay',()=>{ if(!retryTimer && !loadingMedia) setBuffering(false) })
+    audio.addEventListener('waiting',()=>{ if(wantPlaying && !retryTimer && !loadingMedia) setBuffering(true,'缓冲中…') })
+    audio.addEventListener('ended',()=>{
+      if(tempActive){
+        // 临时单曲播完：回到原播放列表继续播放（原曲接续）；没有原列表则停止
+        if(!leaveTempPlayback('resume')){
+          tempActive = false; tempReturn = null
+          wantPlaying = false; playing.value = false
+          resolvedQuality.value = '播放结束'
+          publishMedia(true)
+          savePlayState()
+        }
+        return
+      }
+      if(modeIdx.value===1){audio.currentTime=0;audio.play()}else next()
+    })
     audio.addEventListener('error',()=>{
       if(!current.value || !wantPlaying) return
+      if(loadingMedia) return // 解析/尝试音源阶段由 startPlay 内部轮询处理
       const code = audio.error && audio.error.code
       if(code === 1) return // 切歌/暂停导致的 abort，忽略
       switchSourceForPlay(current.value, new Error(code === 4 ? '音频地址失效' : '音频加载失败'), lastPos)
@@ -885,6 +1045,7 @@ const app = createApp({
         return
       }
       if(!wantPlaying || !current.value) return
+      if(loadingMedia) return
       if(audio.paused || audio.ended) return
       const idle = now - lastProgressAt
       if(idle > STALL_MS){
@@ -896,7 +1057,7 @@ const app = createApp({
     // 安卓端由原生插件（XingheMedia）在后台/熄屏时定时调用，保证卡顿后仍能自动换源续播
     window.__xhTick = watchdogTick
     setInterval(watchdogTick, 1500)
-    document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) watchdogTick() })
+    document.addEventListener('visibilitychange', ()=>{ if(document.hidden) savePlayState(); else watchdogTick() })
 
     // ---------- 歌词 ----------
     const lyrics = ref([]); const lyricLoading = ref(false); const lrcBox = ref(null)
@@ -952,6 +1113,14 @@ const app = createApp({
                 }
                 if(best && best!==l.text) l.trans=best
               }
+              // 两边时间轴对不上（不同来源译文）时：行数一致则按行顺序对齐
+              const matched = arr.filter(x => x.trans).length
+              if(matched < Math.max(1, Math.floor(arr.length * 0.3)) && trans.length === arr.length){
+                for(let i = 0; i < arr.length; i++){
+                  const tr = trans[i].text
+                  if(tr && tr !== arr[i].text) arr[i].trans = tr
+                }
+              }
             }
           }else if(trans.length){
             arr = trans.map(l=>({t:l.t,text:l.text,trans:''}))
@@ -1002,6 +1171,8 @@ const app = createApp({
       if(saved)serverUrl.value=saved
       applyTheme();checkServer()
       refreshDownloadDir();syncSources()
+      // 恢复上次「正在播放」状态（列表、当前歌曲、播放位置、播放模式），默认暂停不自动出声
+      if(restorePlayState()) showToast('已恢复上次播放，点击播放继续')
       if(tab.value==='hall') loadPlaylists()
       setInterval(checkServer,30000)
       // 蓝牙/车机媒体按键（上一曲/下一曲/播放/暂停）回调
@@ -1038,7 +1209,7 @@ const app = createApp({
       lyrics, lyricLoading, lyricIndex, lrcBox, setLrcEl, seekLyric,
       apiBase, proxyImg, checkServer, saveSettings, saveAllCfg, setTheme, notifyDesktop,
       doSearch, onKeywordInput, importShare, importShareModal, saveDetailPlaylist, loadSaved, delSaved, loadPlaylists, openPlaylist, loadRanks, openRank,
-      isFav, toggleFav, downloadSong, playSong, togglePlay, next, prev, cycleMode, onSeek, onSeekClick, applyVolume,
+      isFav, toggleFav, downloadSong, playSong, playTemp, togglePlay, next, prev, cycleMode, onSeek, onSeekClick, applyVolume,
       fmtTime, fmtCount
     }
   }
