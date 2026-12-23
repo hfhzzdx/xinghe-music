@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#ffffff">
 <title>星河音乐 · Xinghe Music</title>
-<link rel="stylesheet" href="style.css?v=3.6.0">
+<link rel="stylesheet" href="style.css?v=3.7.0">
 </head>
 <body>
 <div id="app" v-cloak>
@@ -365,7 +365,12 @@
                   </label>
                 </span>
               </div>
-              <div class="set-hint">歌词窗口左上显示当前歌词并随播放进度逐字高亮，右下显示下一句；一句唱完后下一句提升到左上并从头逐字高亮，右下同步显示新的一句。可拖动窗口移动、拖动边缘调整大小，字号与位置会自动记忆。</div>
+              <div class="lyric-style-row">
+                <span class="lyric-style-label">不透明度</span>
+                <input type="range" min="0.2" max="1" step="0.05" v-model.number="desktopLyricOpacity" class="lyric-size-range lyric-opacity-range">
+                <span class="lyric-size-val">{{ Math.round(desktopLyricOpacity*100) }}%</span>
+              </div>
+              <div class="set-hint">歌词窗口两行交替：高亮进度在左上时右下显示下一句，进度走到右下时左上显示再下一句，走到头后回到左上循环；当前歌词随播放进度逐字高亮。可拖动窗口移动、拖动边缘调整大小，字号、颜色、不透明度与位置会自动记忆。</div>
             </template>
             <template v-if="isNativeCap">
               <div class="set-subtitle">车载蓝牙歌词</div>
@@ -599,7 +604,7 @@
 </div>
 
 <script src="vendor/vue.global.prod.js"></script>
-<script src="embedded-api.js?v=3.6.0"></script>
-<script src="app.js?v=3.6.0"></script>
+<script src="embedded-api.js?v=3.7.0"></script>
+<script src="app.js?v=3.7.0"></script>
 </body>
 </html>

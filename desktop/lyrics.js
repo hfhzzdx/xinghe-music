@@ -5,6 +5,7 @@
     wrap: document.getElementById('wrap'),
     song: document.getElementById('song'),
     artist: document.getElementById('artist'),
+    lineBlock: document.getElementById('lineBlock'),
     line: document.getElementById('line'),
     lineBase: document.getElementById('lineBase'),
     lineFill: document.getElementById('lineFill'),
@@ -13,6 +14,7 @@
   }
   var lastLine = null
   var lastNext = null
+  var lastPos = null
   // 播放进度状态：主应用每 500ms 校准一次，歌词窗本地按 rAF 插值实现平滑逐字高亮
   var state = { active: false, playing: false, time: 0, lineStart: 0, lineEnd: 0, recvAt: 0 }
   var charInfo = null
@@ -21,15 +23,14 @@
   var measureCtx = measureCanvas.getContext('2d')
 
   function setText(el, v) { if (el) el.textContent = v == null ? '' : String(v) }
-  function retrigger(el, cls) {
-    if (!el) return
-    el.classList.remove(cls)
-    void el.offsetWidth // 触发重排以重播动画
-    el.classList.add(cls)
-  }
   function setAccent(v) {
     var accent = /^#[0-9a-fA-F]{3,8}$/.test(String(v || '')) ? String(v) : '#3ec98a'
     document.documentElement.style.setProperty('--accent', accent)
+  }
+  function setOpacity(v) {
+    var op = Number(v)
+    if (!(op >= 0.2 && op <= 1)) op = 1
+    document.documentElement.style.setProperty('--op', String(op))
   }
   function setFontSize(v) {
     var size = Math.round(Number(v) || 26)
@@ -110,9 +111,22 @@
     requestAnimationFrame(tick)
   }
 
+  function setPositions(pos) {
+    var other = pos === 'tl' ? 'br' : 'tl'
+    if (els.lineBlock) {
+      els.lineBlock.classList.remove('pos-tl', 'pos-br')
+      els.lineBlock.classList.add('pos-' + pos)
+    }
+    if (els.nextLine) {
+      els.nextLine.classList.remove('pos-tl', 'pos-br')
+      els.nextLine.classList.add('pos-' + other)
+    }
+  }
+
   function render(d) {
     d = d || {}
     setAccent(d.accent)
+    setOpacity(d.opacity)
     setFontSize(d.size)
     document.body.classList.toggle('playing', !!d.playing)
     if (!d.active) {
@@ -121,12 +135,14 @@
       setText(els.lineBase, '等待播放…')
       setText(els.lineFill, '等待播放…')
       els.line.classList.add('inactive')
-      els.line.classList.remove('lift')
+      if (els.lineBlock) els.lineBlock.classList.remove('switch-tl', 'switch-br')
+      setPositions('tl')
       setText(els.trans, '')
       setText(els.nextLine, '')
-      els.nextLine.classList.remove('swap')
+      if (els.nextLine) els.nextLine.classList.remove('swap')
       lastLine = '等待播放…'
       lastNext = ''
+      lastPos = 'tl'
       state.active = false; state.playing = false; state.time = 0; state.lineStart = 0; state.lineEnd = 0
       setFillPx(0)
       return
@@ -135,6 +151,9 @@
     setText(els.artist, d.artist || '')
     var line = d.line || '♪'
     var inactive = !d.line || line === '暂无歌词' || line === '歌词加载中…' || line === '♪'
+    // 句序奇偶决定高亮行/下一句分别位于左上还是右下：左上→右下→左上循环
+    var pos = ((Number(d.lineIndex) || 0) % 2 === 0) ? 'tl' : 'br'
+    setPositions(pos)
     setText(els.lineBase, line)
     setText(els.lineFill, line)
     els.line.classList.toggle('inactive', inactive)
@@ -144,16 +163,29 @@
     state.lineStart = Number(d.lineStart) || 0
     state.lineEnd = Number(d.lineEnd) || 0
     state.recvAt = performance.now()
-    // 当前句变化 → 从右下方向「提升」到左上区域，逐字进度从左上重新开始
-    if (lastLine !== line) {
+    var switched = (lastLine !== line) || (lastPos !== pos)
+    if (switched) {
       lastLine = line
+      lastPos = pos
       lastMeasureKey = ''
-      if (!inactive) retrigger(els.line, 'lift')
+      if (!inactive) {
+        if (els.lineBlock) {
+          els.lineBlock.classList.remove('switch-tl', 'switch-br')
+          void els.lineBlock.offsetWidth
+          els.lineBlock.classList.add('switch-' + pos)
+        }
+        if (els.nextLine) {
+          els.nextLine.classList.remove('swap')
+          void els.nextLine.offsetWidth
+          els.nextLine.classList.add('swap')
+        }
+      }
     }
     setText(els.trans, d.trans || '')
-    var nextText = d.next ? ('下一句：' + d.next) : ''
-    // 下一句变化 → 淡入右下区域
-    if (lastNext !== nextText && nextText && !inactive) retrigger(els.nextLine, 'swap')
+    var nextText = d.next || ''
+    if (lastNext !== nextText && nextText && !inactive) {
+      if (els.nextLine) { els.nextLine.classList.remove('swap'); void els.nextLine.offsetWidth; els.nextLine.classList.add('swap') }
+    }
     lastNext = nextText
     setText(els.nextLine, nextText)
     updateProgress()

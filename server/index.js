@@ -1461,7 +1461,7 @@ const server = http.createServer(async (req, res) => {
   const q = u.searchParams
 
   try {
-    if (p === '/api/health') return ok(res, { status: 'ok', version: '3.6.0', time: Date.now(), customSources: sourceStore.size, complianceMode: COMPLIANCE_MODE })
+    if (p === '/api/health') return ok(res, { status: 'ok', version: '3.7.0', time: Date.now(), customSources: sourceStore.size, complianceMode: COMPLIANCE_MODE })
 
     if (p === '/api/share') return ok(res, await parseShare(q.get('url') || q.get('text')))
 

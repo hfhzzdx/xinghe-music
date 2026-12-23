@@ -2,7 +2,7 @@
 const { createApp, ref, computed, onMounted, watch, nextTick } = Vue
 
 // 版本号（发布新版本时与 package.json / 服务端 / 内嵌引擎同步修改）
-const APP_VERSION = '3.6.0'
+const APP_VERSION = '3.7.0'
 // 合规模式：不内置任何音源（含第三方聚合脚本与内置直连源），仅允许用户自行导入合法音源
 const COMPLIANCE_MODE = true
 const UPDATE_MANIFEST_URL = 'https://raw.githubusercontent.com/hfhzzdx/xinghe-music/main/update.json'
@@ -260,6 +260,7 @@ const app = createApp({
     const desktopLyricSize = ref(Math.min(48, Math.max(16, Math.round(Number(loadLS('desktopLyricSize', 26)) || 26))))
     const desktopLyricColor = ref(/^#[0-9a-fA-F]{3,8}$/.test(String(loadLS('desktopLyricColor', '') || '')) ? loadLS('desktopLyricColor', '') : '')
     const lyricColorPresets = ['#3ec98a', '#4a90e2', '#a78bfa', '#f472b6', '#fb923c', '#22d3ee', '#f87171', '#facc15']
+    const desktopLyricOpacity = ref(Math.min(1, Math.max(0.2, Number(loadLS('desktopLyricOpacity', 1)) || 1)))
     const playCfg = ref(Object.assign({ autoplay:false, rememberVolume:true, showLyric:true, showTrans:true, autoNextOnError:true, defaultVolume:0.8 }, loadLS('playCfg', {})))
     // 车载蓝牙歌词：开启后通过 MediaSession 把当前歌词写入标题位，供蓝牙车机显示
     const carLyric = ref(loadLS('carLyric', false))
@@ -1172,7 +1173,7 @@ const app = createApp({
       const s = current.value
       let payload
       if(!s){
-        payload = { active:false, song:'', artist:'', line:'', trans:'', next:'', playing:false, accent: desktopLyricColor.value || themeAccent(), size: desktopLyricSize.value, time:0, lineStart:0, lineEnd:0 }
+        payload = { active:false, song:'', artist:'', line:'', trans:'', next:'', playing:false, accent: desktopLyricColor.value || themeAccent(), size: desktopLyricSize.value, opacity: desktopLyricOpacity.value, time:0, lineStart:0, lineEnd:0, lineIndex:0 }
       }else{
         const i = lyricIndex.value
         const cur = i>=0 ? lyrics.value[i] : null
@@ -1190,7 +1191,8 @@ const app = createApp({
           trans: (cur && playCfg.value.showTrans) ? (cur.trans||'') : '',
           next: nxt ? (nxt.text||'') : '',
           playing: !!wantPlaying, accent: desktopLyricColor.value || themeAccent(), size: desktopLyricSize.value,
-          time: Math.round((audio.currentTime || 0) * 100) / 100, lineStart, lineEnd
+          opacity: desktopLyricOpacity.value,
+          time: Math.round((audio.currentTime || 0) * 100) / 100, lineStart, lineEnd, lineIndex: i >= 0 ? i : 0
         }
       }
       const key = JSON.stringify(payload)
@@ -1307,6 +1309,12 @@ const app = createApp({
       syncDesktopLyric(true)
     })
     watch(desktopLyricColor, v => { saveLS('desktopLyricColor', v || ''); syncDesktopLyric(true) })
+    watch(desktopLyricOpacity, v => {
+      const n = Math.min(1, Math.max(0.2, Number(v) || 1))
+      saveLS('desktopLyricOpacity', n)
+      if(n !== v) desktopLyricOpacity.value = n
+      syncDesktopLyric(true)
+    })
     watch(desktopLyricOn, v => {
       saveLS('desktopLyricOn', !!v)
       if(isElectron && window.desktopAPI && typeof window.desktopAPI.lyricsToggle === 'function'){
@@ -1583,7 +1591,7 @@ const app = createApp({
       ranks, curRank, rankSongs, favView, favorites, savedPlaylists,
       hisView, historySongs, historyPlaylists, clearHistory, removeHistoryPl, fmtDate,
       downloads, dlFilter, filteredDownloads, downloadDir, androidDlName, refreshDownloadDir, chooseDownloadDir, resetDownloadDir, openDownloadDir, retryDownload, downloadAll,
-      settingGroups, curSetting, builtinSources, onBuiltinSourceChange, themes, theme, curThemeLabel, showAnim, minToTray, quality, dlQuality, desktopLyricOn, desktopLyricSize, desktopLyricColor, lyricColorPresets,
+      settingGroups, curSetting, builtinSources, onBuiltinSourceChange, themes, theme, curThemeLabel, showAnim, minToTray, quality, dlQuality, desktopLyricOn, desktopLyricSize, desktopLyricColor, lyricColorPresets, desktopLyricOpacity,
       playMode, playCfg, qualityCfg, qualityLabel, customSources, sourceUrl, sourceMsg, sourceErr, srcImporting, carLyric,
       showLegal, acceptLegal, complianceMode, showUpdate, updateInfo, updateChecking, updateDownloading, updateProgress, updateError, checkUpdate, dismissUpdate, doUpdate, importSourceUrl, onSourceFile, toggleSource, removeSource,
       bgImage, bgUrl, bgStyle, pickBgFile, onBgFile, applyBgUrl, clearBg, bgFileInput, sourceFileInput, pickSourceFile,

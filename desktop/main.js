@@ -156,9 +156,11 @@ function sanitizeLyrics(p) {
     playing: !!p.playing,
     size: Math.max(16, Math.min(48, Math.round(Number(p.size) || 26))),
     accent: /^#[0-9a-fA-F]{3,8}$/.test(String(p.accent || '')) ? String(p.accent) : '#3ec98a',
+    opacity: Math.max(0.2, Math.min(1, Number(p.opacity) || 1)),
     time: Math.max(0, Math.min(86400, Number(p.time) || 0)),
     lineStart: Math.max(0, Math.min(86400, Number(p.lineStart) || 0)),
-    lineEnd: Math.max(0, Math.min(86400, Number(p.lineEnd) || 0))
+    lineEnd: Math.max(0, Math.min(86400, Number(p.lineEnd) || 0)),
+    lineIndex: Math.max(0, Math.min(100000, Math.round(Number(p.lineIndex) || 0)))
   }
 }
 function clampLyricsPos(pos, width, height) {
@@ -189,7 +191,7 @@ let lastLyricsSize = 0
 // 字号变大时自动保证窗口高度足够（只增高不缩小，用户手动拉大过的尺寸保持不变）
 function ensureLyricsHeight(size) {
   if (!lyricsWin || lyricsWin.isDestroyed()) return
-  const minH = Math.min(300, Math.max(110, Math.round((Number(size) || 26) * 2.25 + 64)))
+  const minH = Math.min(300, Math.max(120, Math.round((Number(size) || 26) * 2.7 + 84)))
   try {
     const b = lyricsWin.getBounds()
     if (b.height >= minH) return
