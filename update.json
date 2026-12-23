@@ -1,13 +1,13 @@
 {
-  "latest": "3.7.0",
+  "latest": "3.7.1",
   "minVersion": "3.3.0",
-  "notes": "v3.7.0 桌面歌词两行交替 + 不透明度\n\n• 高亮进度在左上时右下显示下一句（无「下一句：」前缀）；进度走到右下时左上显示再下一句；走到头后回到左上循环\n• 新增不透明度调节（20%–100%）\n• 当前歌词随播放进度逐字高亮，暂停即停、拖动进度即时跟随\n• 保留自定义字号（16–48px）与主题颜色（跟随主题 / 预设 / 自定义取色）\n• 移动端不受影响，Android 版本保持 3.4.0",
+  "notes": "v3.7.1 桌面歌词视觉与进度优化\n\n• 下一句歌词字号由高亮行的 1/2 提升至 4/5，缩小两行字号差距，同时微调左上/右下位置避免与歌名拥挤\n• 逐字高亮进度改为按本句实际演唱时长推进：依据全曲歌词的中位语速估算每句演唱结束时间，自动剔除句尾间奏/尾奏；间奏期间歌词保持已填满，不再出现“歌词唱完了进度还在慢慢走”\n• 移动端不受影响，Android 版本保持 3.4.0",
   "published": "2026-12-23",
   "windows": {
-    "version": "3.7.0",
-    "url": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.7.0/XingheMusic-3.7.0-win-x64.exe",
-    "portableUrl": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.7.0/XingheMusic-3.7.0-win-x64-portable.zip",
-    "sha256": "9ab167e0bd709cc532d92d27a5a977e981c59177328ebcb9c1d1a2db08a31395"
+    "version": "3.7.1",
+    "url": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.7.1/XingheMusic-3.7.1-win-x64.exe",
+    "portableUrl": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.7.1/XingheMusic-3.7.1-win-x64-portable.zip",
+    "sha256": "c5c1411d1e4ca199b0672fc4b7e921ffcaee5decd8b220ca92df1fdd30e8266b"
   },
   "android": {
     "version": "3.4.0",
