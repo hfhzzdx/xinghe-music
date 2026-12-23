@@ -1,13 +1,13 @@
 {
-  "latest": "3.5.1",
+  "latest": "3.6.0",
   "minVersion": "3.3.0",
-  "notes": "v3.5.1 桌面歌词升级 + 检查更新更可靠\n\n• 桌面歌词新布局：左上显示当前歌词（含译文），右下显示下一句；切换歌词时下一句提升到左上，右下继续显示再下一句\n• 桌面歌词支持自定义字号（16–48px，窗口自动增高适配）与主题颜色（跟随主题 / 8 个预设色 / 自定义取色）\n• 更新清单改为多线路并行获取并取最高版本，避免部分加速线路 CDN 缓存旧清单\n• 包含 v3.4.2：桌面端歌词解析恢复\n• 移动端不受影响，Android 版本保持 3.4.0",
+  "notes": "v3.6.0 桌面歌词逐字高亮\n\n• 网易云风格 KTV 逐字进度：当前歌词随播放进度从左向右逐字变主题色（已唱主题色 / 未唱白色），暂停即停、拖动进度立即跟随\n• 两行联动：当前句唱完后右下「下一句」提升到左上并从头逐字高亮，右下同步显示再下一句\n• 支持自定义字号（16–48px）与主题颜色（跟随主题 / 8 个预设色 / 自定义取色）\n• 包含 v3.5.1：更新检查多线路取最新版本；包含 v3.4.2：桌面端歌词解析修复\n• 移动端不受影响，Android 版本保持 3.4.0",
   "published": "2026-12-23",
   "windows": {
-    "version": "3.5.1",
-    "url": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.5.1/XingheMusic-3.5.1-win-x64.exe",
-    "portableUrl": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.5.1/XingheMusic-3.5.1-win-x64-portable.zip",
-    "sha256": "9e1f6a22be2ca2e931b7a393b39bf2c4cfbd2b4ed7e7be43a6ece95827f07483"
+    "version": "3.6.0",
+    "url": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.6.0/XingheMusic-3.6.0-win-x64.exe",
+    "portableUrl": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.6.0/XingheMusic-3.6.0-win-x64-portable.zip",
+    "sha256": "062a04a0b7db173c332b588c5b1b3c0c090955c675d081a62626a068e87fd92a"
   },
   "android": {
     "version": "3.4.0",
