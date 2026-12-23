@@ -2,7 +2,7 @@
 const { createApp, ref, computed, onMounted, watch, nextTick } = Vue
 
 // 版本号（发布新版本时与 package.json / 服务端 / 内嵌引擎同步修改）
-const APP_VERSION = '3.4.1'
+const APP_VERSION = '3.4.2'
 // 合规模式：不内置任何音源（含第三方聚合脚本与内置直连源），仅允许用户自行导入合法音源
 const COMPLIANCE_MODE = true
 const UPDATE_MANIFEST_URL = 'https://raw.githubusercontent.com/hfhzzdx/xinghe-music/main/update.json'
@@ -1354,11 +1354,17 @@ const app = createApp({
       }
       return url
     }
+    // 给清单请求加时间戳参数，绕过 GitHub Raw / 加速线路 CDN 的旧版本缓存（缓存时长可达数分钟）
+    function withManifestBust(u){
+      const sep = String(u).indexOf('?') >= 0 ? '&' : '?'
+      return String(u) + sep + '_ts=' + Date.now()
+    }
     async function fetchViaUpdateRoute(url, region){
       const first = routeUpdateUrl(url, region)
       const second = first === url ? (GH_PROXY_PREFIX + url) : url
       let lastErr = null
-      for(const u of [first, second]){
+      for(const base of [first, second]){
+        const u = withManifestBust(base)
         try {
           const r = await fetchTimeout(u, 12000)
           if(!r.ok) throw new Error('HTTP ' + r.status)
