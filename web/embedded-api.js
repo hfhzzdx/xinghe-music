@@ -7,7 +7,7 @@
 (function (global) {
   'use strict'
 
-  const VERSION = '3.2.0'
+  const VERSION = '3.2.1'
   const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'
   const UA_MOBILE = 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36'
 
@@ -191,18 +191,61 @@
       pic: (t.album && t.album.picUrl || '').replace(/^http:/, 'https:')
     }
   }
+  // 网易搜索多端点降级：/api/search/get/web 被风控时常返回 405「操作频繁」，
+  // 依次尝试老接口 /api/search/get 与 /api/cloudsearch/pc，被限流的端点临时跳过 2 分钟
+  const wySearchBadUntil = {}
+  function wySearchIsBad(ep){ return wySearchBadUntil[ep] && Date.now() < wySearchBadUntil[ep] }
+  function wySearchBlocked(d){
+    const msg = String((d && (d.message || d.msg)) || '')
+    return !!d && (Number(d.code) === 405 || /操作频繁/.test(msg))
+  }
+  function wySearchNormalize(ep, r){
+    if (ep === 'cloud' && r && Array.isArray(r.songs)) {
+      r.songs = r.songs.map(s => (s && (s.ar || s.al)) ? {
+        id: s.id, name: s.name, artists: s.ar || [], album: s.al || {},
+        duration: s.dt != null ? s.dt : s.duration
+      } : s)
+    }
+    return r
+  }
+  async function wySearchResult(keyword, type, limit, offset) {
+    const q = encodeURIComponent(keyword)
+    const headers = { 'Referer': 'https://music.163.com/' }
+    const endpoints = [
+      ['get', `https://music.163.com/api/search/get?s=${q}&type=${type}&limit=${limit}&offset=${offset}`],
+      ['cloud', `https://music.163.com/api/cloudsearch/pc?s=${q}&type=${type}&limit=${limit}&offset=${offset}`],
+      ['web', `https://music.163.com/api/search/get/web?s=${q}&type=${type}&limit=${limit}&offset=${offset}&total=true`]
+    ]
+    let lastErr = null
+    for (const [name, url] of endpoints) {
+      if (wySearchIsBad(name)) continue
+      try {
+        const d = await fetchJson(url, { headers, timeout: 10000 })
+        if (wySearchBlocked(d)) {
+          wySearchBadUntil[name] = Date.now() + 120000
+          lastErr = new Error(String((d && (d.message || d.msg)) || '搜索接口受限'))
+          continue
+        }
+        const r = d && d.result
+        const hasData = r && ((type === 1 && Array.isArray(r.songs)) || (type !== 1 && Array.isArray(r.playlists)))
+        if (!hasData) { lastErr = new Error('搜索接口返回异常 code=' + (d && d.code)); continue }
+        return wySearchNormalize(name, r)
+      } catch (e) { lastErr = e }
+    }
+    throw lastErr || new Error('搜索接口暂时不可用，请稍后再试')
+  }
+
   async function wySearch(keyword, limit, keepJunk) {
     limit = Math.min(Number(limit) || 20, 50)
     const fetchN = keepJunk ? limit : Math.min(50, limit * 2 + 10)
-    const headers = { 'Referer': 'https://music.163.com/' }
-    const d = await fetchJson(`https://music.163.com/api/search/get/web?s=${encodeURIComponent(keyword)}&type=1&offset=0&total=true&limit=${fetchN}`, { headers })
-    let songs = ((d.result || {}).songs || []).map(mapWySong)
+    const r = await wySearchResult(keyword, 1, fetchN, 0)
+    let songs = ((r || {}).songs || []).map(mapWySong)
     if (!keepJunk) {
       songs = songs.filter(s => !isJunkSong(s))
       if (songs.length < Math.max(8, Math.floor(limit * 0.6))) {
         try {
-          const d2 = await fetchJson(`https://music.163.com/api/search/get/web?s=${encodeURIComponent(keyword)}&type=1&offset=${fetchN}&total=true&limit=50`, { headers })
-          songs = songs.concat(((d2.result || {}).songs || []).map(mapWySong).filter(s => !isJunkSong(s)))
+          const r2 = await wySearchResult(keyword, 1, 50, fetchN)
+          songs = songs.concat(((r2 || {}).songs || []).map(mapWySong).filter(s => !isJunkSong(s)))
         } catch (e) { /* 补页失败忽略 */ }
       }
       songs = dedupeSongs(songs)
@@ -212,10 +255,7 @@
   // 歌单搜索（网易云 type=1000）
   async function wyPlaylistSearch(keyword, limit) {
     limit = Math.min(Number(limit) || 20, 50)
-    const d = await fetchJson(`https://music.163.com/api/search/get/web?s=${encodeURIComponent(keyword)}&type=1000&offset=0&total=true&limit=${limit}`, {
-      headers: { 'Referer': 'https://music.163.com/' }
-    })
-    const r = d.result || {}
+    const r = await wySearchResult(keyword, 1000, limit, 0)
     const list = (r.playlists || []).map(x => ({
       id: String(x.id), name: x.name,
       cover: (x.coverImgUrl || x.cover || '').replace(/^http:/, 'https:'),
