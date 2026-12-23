@@ -154,6 +154,7 @@ function sanitizeLyrics(p) {
     song: cut(p.song, 120), artist: cut(p.artist, 120),
     line: cut(p.line, 300), trans: cut(p.trans, 300), next: cut(p.next, 300),
     playing: !!p.playing,
+    syncing: !!p.syncing,
     size: Math.max(16, Math.min(48, Math.round(Number(p.size) || 26))),
     accent: /^#[0-9a-fA-F]{3,8}$/.test(String(p.accent || '')) ? String(p.accent) : '#3ec98a',
     opacity: Math.max(0.2, Math.min(1, Number(p.opacity) || 1)),
@@ -253,6 +254,14 @@ function openLyricsWindow() {
   })
   lyricsWin.webContents.on('will-navigate', (e) => e.preventDefault())
   lyricsWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  // 系统长时间卡顿/歌词窗渲染进程异常退出后自动恢复，避免进度条一直“丢失”
+  lyricsWin.webContents.on('render-process-gone', () => {
+    if (!lyricsWin || lyricsWin.isDestroyed()) return
+    setTimeout(() => {
+      if (!lyricsWin || lyricsWin.isDestroyed() || !lyricsWin.webContents) return
+      try { lyricsWin.webContents.reload() } catch (e) {}
+    }, 800)
+  })
 }
 function closeLyricsWindow() {
   const w = lyricsWin

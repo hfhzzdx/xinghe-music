@@ -6,16 +6,17 @@ body { font-family: "Microsoft YaHei", "PingFang SC", -apple-system, "Segoe UI",
   position: relative; box-sizing: border-box; width: calc(100% - 12px); height: calc(100% - 12px); margin: 6px;
   font-size: var(--fs, 26px); opacity: var(--op, 1);
   border-radius: 18px; overflow: hidden;
-  background: linear-gradient(135deg, rgba(17, 22, 20, .92), rgba(24, 31, 27, .86));
+  background: linear-gradient(135deg, rgba(15, 20, 18, .93), rgba(23, 30, 26, .88));
   border: 1px solid rgba(255, 255, 255, .13);
   box-shadow: 0 12px 34px rgba(0, 0, 0, .38), inset 0 1px 0 rgba(255, 255, 255, .08);
-  backdrop-filter: blur(18px) saturate(1.15);
   -webkit-app-region: drag;
   transition: opacity .18s;
 }
+/* 去除 backdrop-filter 与大面积 filter: blur：透明置顶窗上每帧重绘会走昂贵的背景模糊合成，是开启桌面歌词后系统卡顿的主因 */
 .glow {
-  position: absolute; left: -50px; bottom: -90px; width: 240px; height: 240px; border-radius: 50%;
-  background: var(--accent, #3ec98a); filter: blur(72px); opacity: .3; pointer-events: none; transition: background .3s;
+  position: absolute; left: -70px; bottom: -130px; width: 340px; height: 340px; border-radius: 50%;
+  background: radial-gradient(circle, var(--accent, #3ec98a) 0%, transparent 68%);
+  opacity: .22; pointer-events: none; transition: background .3s;
 }
 
 .meta {

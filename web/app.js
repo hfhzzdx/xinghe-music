@@ -2,7 +2,7 @@
 const { createApp, ref, computed, onMounted, watch, nextTick } = Vue
 
 // 版本号（发布新版本时与 package.json / 服务端 / 内嵌引擎同步修改）
-const APP_VERSION = '3.7.1'
+const APP_VERSION = '3.7.2'
 // 合规模式：不内置任何音源（含第三方聚合脚本与内置直连源），仅允许用户自行导入合法音源
 const COMPLIANCE_MODE = true
 const UPDATE_MANIFEST_URL = 'https://raw.githubusercontent.com/hfhzzdx/xinghe-music/main/update.json'
@@ -399,7 +399,9 @@ const app = createApp({
       }
       const u = new URL(apiBase()+path, location.href)
       Object.entries(params||{}).forEach(([k,v])=>{if(v!==undefined&&v!==null)u.searchParams.set(k,v)})
-      const r = await fetch(u.toString(), { signal: AbortSignal.timeout(60000) })
+      // 音源解析/歌词接口限时 20s：服务端内部已有 12~15s 上限，避免极端网络下前端干等 60s
+      const timeoutMs = (path === '/api/url' || path === '/api/lyric') ? 20000 : 60000
+      const r = await fetch(u.toString(), { signal: AbortSignal.timeout(timeoutMs) })
       return await r.json()
     }
     async function apiPost(path, body){
@@ -872,9 +874,10 @@ const app = createApp({
         return
       }
       // 全部已启用音源都失败 → 自动切下一首（队列只有一首时不循环重播；整张列表都失败过一轮则停止避免死循环）
+      // 连续 3 首都失败就停止：避免每首解析超时叠加，静默连跳几十首、拖 1 分钟以上
       if(playCfg.value.autoNextOnError && queue.value.length > 1){
         autoSkipCount++
-        if(autoSkipCount >= queue.value.length){ autoSkipCount = 0; autoSkipping = false; return }
+        if(autoSkipCount >= queue.value.length || autoSkipCount >= 3){ autoSkipCount = 0; autoSkipping = false; return }
         const i = queue.value.findIndex(x => x.name === s.name && x.id === s.id)
         const isLast = i === queue.value.length - 1
         if(!(isLast && modeIdx.value === 2)){ autoSkipping = true; next() }
@@ -902,19 +905,29 @@ const app = createApp({
       clearRetryTimer()
       wantPlaying = true
       lastProgressAt = Date.now()
-      publishMedia(true)
       const resumeAt = opts.resumeAt != null ? opts.resumeAt : 0
+      // 立即停掉并卸载旧音频：解析/缓冲新歌期间绝不让上一首继续出声
+      // （否则会出现「界面和桌面歌词已切到下一首，声音还在放旧歌，直到新歌解析完才切换」）
+      loadingMedia = true
+      try{ audio.pause() }catch(e){}
+      try{ audio.removeAttribute('src'); audio.load() }catch(e){}
+      playing.value = false
+      lastPos = resumeAt
+      curTime.value = resumeAt
+      seekVal.value = Math.floor(resumeAt)
       if(!opts.silent){ resolvedQuality.value = '正在解析音源…'; setBuffering(false) }
       if(!srcOrder.length) resetSourcePlan()
       if(COMPLIANCE_MODE && !srcOrder.length){
+        loadingMedia = false
         wantPlaying = false; playing.value = false
         resolvedQuality.value = '未配置音源'
         setBuffering(false)
+        publishMedia(true)
         savePlayState()
         showToast('未启用任何音源，请先在「音源管理」导入并启用合法音源')
         return
       }
-      loadingMedia = true
+      publishMedia(true)
       let lastErr = ''
       try{
         while(srcIdx < srcOrder.length){
@@ -1004,6 +1017,7 @@ const app = createApp({
       tempActive = false; tempReturn = null
       current.value=s;queue.value=list||[s]
       currentSourceName = ''; lastPos = 0; srcOrder = []; srcIdx = 0
+      curTime.value = 0; seekVal.value = 0; duration.value = Number(s.duration) || 0
       addHistorySong(s)
       loadLyric(s)
       resetSourcePlan()
@@ -1023,6 +1037,7 @@ const app = createApp({
       tempActive = true
       current.value = s; queue.value = [s]
       currentSourceName = ''; lastPos = 0; srcOrder = []; srcIdx = 0
+      curTime.value = 0; seekVal.value = 0; duration.value = Number(s.duration) || 0
       addHistorySong(s)
       loadLyric(s)
       resetSourcePlan()
@@ -1088,6 +1103,7 @@ const app = createApp({
     function applyVolume(){audio.volume=muted.value?0:volume.value;if(playCfg.value.rememberVolume){playCfg.value.defaultVolume=volume.value;saveLS('playCfg',playCfg.value)}}
 
     audio.addEventListener('timeupdate',()=>{
+      if(loadingMedia || !audio.getAttribute('src')) return // 解析/换源期间音频被卸载：忽略归零的 currentTime，保留续播进度
       curTime.value=audio.currentTime;seekVal.value=Math.floor(audio.currentTime)
       // 播放中且进度确实推进 → 认为当前音源正常
       if(wantPlaying && !audio.paused && !audio.seeking){
@@ -1119,7 +1135,7 @@ const app = createApp({
     })
     audio.addEventListener('error',()=>{
       if(!current.value || !wantPlaying) return
-      if(loadingMedia) return // 解析/尝试音源阶段由 startPlay 内部轮询处理
+      if(loadingMedia || !audio.getAttribute('src')) return // 解析/尝试音源阶段或已卸载音频由 startPlay 内部处理
       const code = audio.error && audio.error.code
       if(code === 1) return // 切歌/暂停导致的 abort，忽略
       switchSourceForPlay(current.value, new Error(code === 4 ? '音频地址失效' : '音频加载失败'), lastPos)
@@ -1211,7 +1227,7 @@ const app = createApp({
       const s = current.value
       let payload
       if(!s){
-        payload = { active:false, song:'', artist:'', line:'', trans:'', next:'', playing:false, accent: desktopLyricColor.value || themeAccent(), size: desktopLyricSize.value, opacity: desktopLyricOpacity.value, time:0, lineStart:0, lineEnd:0, lineSingEnd:0, lineIndex:0 }
+        payload = { active:false, song:'', artist:'', line:'', trans:'', next:'', playing:false, syncing:false, accent: desktopLyricColor.value || themeAccent(), size: desktopLyricSize.value, opacity: desktopLyricOpacity.value, time:0, lineStart:0, lineEnd:0, lineSingEnd:0, lineIndex:0 }
       }else{
         const i = lyricIndex.value
         const cur = i>=0 ? lyrics.value[i] : null
@@ -1224,14 +1240,17 @@ const app = createApp({
           else lineEnd = lineStart + 6
         }
         const lineSingEnd = cur ? Math.round(estimateLineSingEnd(lyrics.value, i, lineStart, lineEnd) * 100) / 100 : 0
+        // 切歌/换源/缓冲期间 audio 已卸载（currentTime 归零或非有限值），用 lastPos 续接进度，避免桌面歌词进度条丢失
+        const liveT = audio.currentTime
+        const timeVal = (loadingMedia || !Number.isFinite(liveT) || liveT <= 0) ? (Number(lastPos) || 0) : liveT
         payload = {
           active:true, song:s.name||'', artist:s.artists||'',
           line: cur ? (cur.text||'') : (lyricLoading.value ? '歌词加载中…' : (lyrics.value.length ? '♪' : '暂无歌词')),
           trans: (cur && playCfg.value.showTrans) ? (cur.trans||'') : '',
           next: nxt ? (nxt.text||'') : '',
-          playing: !!wantPlaying, accent: desktopLyricColor.value || themeAccent(), size: desktopLyricSize.value,
+          playing: !!wantPlaying, syncing: !!loadingMedia, accent: desktopLyricColor.value || themeAccent(), size: desktopLyricSize.value,
           opacity: desktopLyricOpacity.value,
-          time: Math.round((audio.currentTime || 0) * 100) / 100, lineStart, lineEnd, lineSingEnd, lineIndex: i >= 0 ? i : 0
+          time: Math.round((Number.isFinite(timeVal) ? timeVal : 0) * 100) / 100, lineStart, lineEnd, lineSingEnd, lineIndex: i >= 0 ? i : 0
         }
       }
       const key = JSON.stringify(payload)
@@ -1243,6 +1262,9 @@ const app = createApp({
       const t = themes.find(x => x.key === theme.value)
       return (t && t.color) || '#3ec98a'
     }
+    // 歌词元信息行（作词/作曲/编曲/制作人等）过滤：避免歌曲前奏阶段把这些非演唱行当歌词显示
+    const LRC_META_RE = /^(作词|作詞|作曲|编曲|編曲|填词|填詞|词|曲|词曲|制作人|製作人|制作|監製|监制|出品人|出品|发行|發行|混音|母带|母帶|录音|錄音|吉他|贝斯|貝斯|鼓|键盘|鍵盤|弦乐|弦樂|和声|和聲|和音|人声编辑|配唱|策划|統籌|统筹|企划|企劃|宣传|宣傳|封面|后期|後期|OP|SP|ISRC|Producer|Composer|Lyricist|Arranger|Mixing|Mastering|Vocal|Guitar|Bass|Drums?|Recorded|Published|Program|混音师|录音师|录音室|母带工程师|音乐总监|监制人)\s*[:：\/]/i
+    const LRC_META_EN_RE = /^(produced|written|composed|arranged|mixed|mastered|recorded|lyrics?|music|production)\s+(by|:)/i
     function parseLrc(text){
       if(!text) return []
       const out=[]; const re=/\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g
@@ -1256,11 +1278,14 @@ const app = createApp({
         }
         const txt=line.replace(re,'').trim()
         if(!txt||!times.length) return
+        if(LRC_META_RE.test(txt)||LRC_META_EN_RE.test(txt)) return
         times.forEach(t=>out.push({t,text:txt}))
       })
       out.sort((a,b)=>a.t-b.t)
+      // 歌词文件首行常为「歌名 - 歌手」标题行（如 龙卷风 (混音) - 周杰伦/G.E.M.邓紫棋），前奏阶段不应作为歌词显示
+      const filtered=out.filter((x,idx)=>!(idx<2 && x.t<=8 && /^[^-–—]{1,60}\s[-–—]\s[^-–—]{1,60}$/.test(x.text)))
       const res=[]
-      for(const x of out){ if(res.length && Math.abs(res[res.length-1].t-x.t)<0.02) continue; res.push(x) }
+      for(const x of filtered){ if(res.length && Math.abs(res[res.length-1].t-x.t)<0.02) continue; res.push(x) }
       return res
     }
     async function loadLyric(s){

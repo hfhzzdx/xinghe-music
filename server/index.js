@@ -239,7 +239,7 @@ async function wyPlaylist(id) {
 }
 
 // 搜索结果去噪：过滤 KTV / 翻唱 / 试听 / 伴奏 / 钢琴版 / DJ 版等翻录、改编结果
-const JUNK_SONG_RE = /(ktv|karaoke|伴奏|消音|试听|铃声|翻唱|翻自|cover|原唱|女声|女生|男声|男生|女版|男版|piano|钢琴|吉他版|吉他曲|古筝|纯音乐|纯享|弦乐|史诗版|史詩版|爵士版|民谣版|电音版|清唱|戏腔|烟嗓|空灵|治愈版|温柔版|氛围版|dj版|dj mix|remix|串烧|片段|高潮版|抖音版|降调|升调|变速|降速|加速版|sped up|slowed|慢摇|舞曲|夜店|车载|环绕声|3d环绕|粤语版|粤语抖音|粤语翻|粤语女|粤语男|戏曲版|深情版|尤克里里|指弹|娃娃音|童声|热播)/i
+const JUNK_SONG_RE = /(ktv|karaoke|伴奏|消音|试听|铃声|翻唱|翻自|cover|原唱|女声|女生|男声|男生|女版|男版|piano|钢琴|吉他版|吉他曲|古筝|纯音乐|纯享|弦乐|史诗版|史詩版|爵士版|民谣版|电音版|清唱|戏腔|烟嗓|空灵|治愈版|温柔版|氛围版|dj版|dj mix|remix|混音|串烧|片段|高潮版|抖音版|降调|升调|变速|降速|加速版|sped up|slowed|慢摇|舞曲|夜店|车载|环绕声|3d环绕|粤语版|粤语抖音|粤语翻|粤语女|粤语男|戏曲版|深情版|尤克里里|指弹|娃娃音|童声|热播)/i
 const JUNK_BRACKET_RE = /[（(【\[]\s*(?:dj|ktv|翻唱|伴奏|试听|粤语|女声|男声|女版|男版|钢琴|吉他|古筝|戏曲|深情|纯音乐)[^）)】\]]*[）)】\]]/i
 const JUNK_ARTIST_RE = /^\s*dj(?![a-z])/i
 function isJunkSong(t) {
@@ -459,13 +459,16 @@ async function kugouLyric(name, artists, duration) {
     let sc = 0
     if (normKw(c.song) === target) sc += 10
     else if (titleMatch(c.song, name)) sc += 4
-    if (artists && artistMatch(artists, c.singer)) sc += 6
+    if (artists) sc += artistMatchScore(artists, c.singer)
     if (durMs && c.duration) {
       const diff = Math.abs(Number(c.duration) - durMs)
       if (diff < 3000) sc += 4
       else if (diff < 12000) sc += 1
     }
-    if (/翻唱|伴奏|试听|铃声|dj|remix/i.test(String(c.song || '') + ' ' + String(c.singer || ''))) sc -= 8
+    // 版本一致性：原曲歌词优先，混音/现场/翻唱等版本错配会直接导致时间轴对不上
+    if (versionCompatible(lyricVersionTag(name), lyricVersionTag(c.song))) sc += 3
+    else sc -= 10
+    if (/翻唱|伴奏|试听|铃声|dj|remix|混音|现场|演唱会|live/i.test(String(c.song || '') + ' ' + String(c.singer || ''))) sc -= 8
     return sc
   }
   cands.sort((a, b) => score(b) - score(a))
@@ -491,9 +494,11 @@ async function wyLyricMatch(song) {
       if (all.length >= 10) break
     } catch (e) { /* 下一个关键词 */ }
   }
+  // 严格候选：歌名一致 + 版本一致（原版/混音/Live 等不能混用歌词）+ 歌手匹配 + 时长接近
   const strict = all.filter(s => {
     if (normKw(s.name) !== target) return false
     if (isJunkSong(s)) return false
+    if (!versionCompatible(lyricVersionTag(song.name), lyricVersionTag(s.name))) return false
     if (song.artists && !artistMatch(song.artists, s.artists)) return false
     if (song.duration && s.duration) {
       const e = Number(song.duration), d = Number(s.duration)
@@ -503,11 +508,12 @@ async function wyLyricMatch(song) {
   })
   let cand = strict
   if (!cand.length) {
-    // 放宽：歌名包含匹配 + 歌手匹配，仍排除翻唱/伴奏
+    // 放宽：歌名包含匹配 + 歌手匹配，仍排除翻唱/伴奏等非原版
     cand = all.filter(s => !isJunkSong(s) && !!(song.artists && artistMatch(song.artists, s.artists)) && titleMatch(s.name, song.name))
   }
   if (!cand.length) return null
-  if (song.duration) cand.sort((a, b) => Math.abs((a.duration || 0) - song.duration) - Math.abs((b.duration || 0) - song.duration))
+  // 综合打分：歌名精确 > 歌手完全一致（独唱优先于合唱）> 版本标签一致 > 时长接近
+  cand = cand.slice().sort((a, b) => lyricCandScore(song, b) - lyricCandScore(song, a))
   for (const c of cand.slice(0, 3)) {
     try {
       const r = await wyLyricById(String(c.id))
@@ -650,18 +656,28 @@ async function wyTransFallback(song) {
   }
   return null
 }
+// 歌词接口总超时：避免上游全部超时叠加（网易+QQ+酷狗可达 30~60 秒）导致客户端长时间停在「歌词加载中…」
+const LYRIC_TOTAL_TIMEOUT_MS = 15000
 async function getLyric(song) {
-  const res = await getLyricBase(song)
-  if (res && res.lyric && !(res.tlyric && res.tlyric.trim())) {
-    try {
-      const tr = await wyTransFallback(song)
-      if (tr) {
-        const aligned = buildAlignedTlyric(res.lyric, tr.lyric, tr.tlyric)
-        if (aligned) res.tlyric = aligned
-      }
-    } catch (e) { /* 无译文 */ }
-  }
-  return res
+  const work = (async () => {
+    const res = await getLyricBase(song)
+    if (res && res.lyric && !(res.tlyric && res.tlyric.trim())) {
+      try {
+        const tr = await wyTransFallback(song)
+        if (tr) {
+          const aligned = buildAlignedTlyric(res.lyric, tr.lyric, tr.tlyric)
+          if (aligned) res.tlyric = aligned
+        }
+      } catch (e) { /* 无译文 */ }
+    }
+    return res
+  })()
+  let timer = null
+  const timeout = new Promise(resolve => {
+    timer = setTimeout(() => resolve({ lyric: '', tlyric: '', matched: null }), LYRIC_TOTAL_TIMEOUT_MS)
+  })
+  try { return await Promise.race([work, timeout]) }
+  finally { clearTimeout(timer) }
 }
 
 async function wyToplist() {
@@ -1107,6 +1123,63 @@ function artistMatch(target, item) {
   if (!x || !y) return true
   return x === y || x.indexOf(y) >= 0 || y.indexOf(x) >= 0
 }
+// 歌词/歌曲版本标签：混音 / Live / 现场 / 翻唱 / 伴奏 等，用于避免原版与混音版歌词错配（时间轴完全不同）
+const LYRIC_VERSION_RE = /(混音|现场|演唱会|live|伴奏|消音|remix|dj|翻唱|翻自|cover|女声|男声|女版|男版|钢琴|纯音乐|纯享|加速|降速|降调|升调|变速|重制|重录|demo|片段|高潮|抖音|粤语版|国语版|0\.8x|1\.2x|sped|slowed|instrumental|karaoke|ktv)/i
+function lyricVersionTag(name) {
+  const s = String(name || '')
+  const parts = (s.match(/[（(【\[][^）)】\]]*[）)】\]]/g) || []).slice()
+  const kw = s.match(new RegExp(LYRIC_VERSION_RE.source, 'gi')) || []
+  for (const k of kw) parts.push(k)
+  const out = []
+  for (const p of parts) {
+    const t = String(p).toLowerCase().replace(/[\s（）()【】\[\]\-_／/]/g, '')
+    if (t && LYRIC_VERSION_RE.test(t)) out.push(t)
+  }
+  return [...new Set(out)].sort().join('|')
+}
+function versionCompatible(a, b) {
+  a = String(a || ''); b = String(b || '')
+  if (!a && !b) return true
+  if (a === b) return true
+  return !!(a && b && (a.indexOf(b) >= 0 || b.indexOf(a) >= 0))
+}
+// 歌手匹配打分：完全一致 10 分；原唱歌手全在而候选多了合作歌手 3 分（独唱版本优先）；仅部分重合 2 分
+function artistMatchScore(target, item) {
+  const tx = normKw(target), iy = normKw(item)
+  if (!tx || !iy) return 0
+  if (tx === iy) return 10
+  const split = (s) => String(s || '').split(/\s*(?:\/|、|&|,|，|;|；|\+)\s*|\s+(?:feat\.?|ft\.?)\s+/i).map(x => normKw(x)).filter(Boolean)
+  const tp = split(target), ip = split(item)
+  if (tp.length && ip.length) {
+    const allIn = tp.every(p => ip.some(q => q === p || q.indexOf(p) >= 0 || p.indexOf(q) >= 0))
+    if (allIn) return ip.every(p => tp.some(q => q === p || q.indexOf(p) >= 0 || p.indexOf(q) >= 0)) ? 10 : 3
+    if (ip.some(p => tp.some(q => q === p || q.indexOf(p) >= 0 || p.indexOf(q) >= 0))) return 2
+    return 0
+  }
+  return tx.indexOf(iy) >= 0 || iy.indexOf(tx) >= 0 ? 4 : 0
+}
+// 歌词候选综合排序：歌名精确 > 歌手完全一致 > 版本标签一致 > 时长接近
+function lyricCandScore(song, s) {
+  let sc = 0
+  const tn = normKw(song.name), cn = normKw(s.name)
+  if (cn === tn) sc += 12
+  else if (titleMatch(s.name, song.name)) sc += 5
+  const tv = lyricVersionTag(song.name), cv = lyricVersionTag(s.name)
+  if (tv === cv) sc += 6
+  else if (versionCompatible(tv, cv)) sc += 2
+  else sc -= 10
+  sc += artistMatchScore(song.artists, s.artists)
+  if (song.duration && s.duration) {
+    const e = Number(song.duration), d = Number(s.duration)
+    const diff = Math.abs(d - e)
+    if (diff <= 1) sc += 6
+    else if (diff <= 3) sc += 4
+    else if (diff <= 8) sc += 2
+    else if (diff > Math.max(15, Math.max(60, e) * 0.15)) sc -= 8
+  }
+  if (isJunkSong(s)) sc -= 20
+  return sc
+}
 // 识别试听/铃声片段：短于 45 秒，或明显短于原曲时长（<55%）
 function isPreviewDuration(dur, expected) {
   const d = Number(dur) || 0, e = Number(expected) || 0
@@ -1461,7 +1534,7 @@ const server = http.createServer(async (req, res) => {
   const q = u.searchParams
 
   try {
-    if (p === '/api/health') return ok(res, { status: 'ok', version: '3.7.1', time: Date.now(), customSources: sourceStore.size, complianceMode: COMPLIANCE_MODE })
+    if (p === '/api/health') return ok(res, { status: 'ok', version: '3.7.2', time: Date.now(), customSources: sourceStore.size, complianceMode: COMPLIANCE_MODE })
 
     if (p === '/api/share') return ok(res, await parseShare(q.get('url') || q.get('text')))
 
