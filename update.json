@@ -1,17 +1,17 @@
 {
-  "latest": "3.3.0",
+  "latest": "3.4.0",
   "minVersion": "3.3.0",
-  "notes": "v3.3.0 合规模式与版本更新\n\n• 合规模式：默认关闭全部内置音源（含内置第三方聚合音源），仅支持自行导入并启用你拥有合法授权的音源\n• 新增版本更新：启动自动检查并在有新版时弹窗提示，是否更新由你决定；低于 minVersion 时强制更新\n• 更新线路自动选择：出口 IP 在国外直连 GitHub，在国内自动使用 https://gh-proxy.org/ 加速下载\n• Windows 更新包下载后校验 sha256 并启动安装程序；Android 通过系统浏览器下载 APK 安装",
+  "notes": "v3.4.0 多平台歌单 / 聚合搜索 / 桌面歌词\n\n• 音乐馆新增 QQ音乐、汽水音乐歌单，可切换平台；最热与最新分别按热度与创建时间排序\n• 聚合搜索新增 QQ音乐 歌曲与歌单，支持「聚合大全 / 网易云音乐 / QQ音乐」筛选\n• Windows 新增桌面歌词悬浮窗：当前歌词 / 中文译文 / 下一句，可拖动、记忆位置，支持上一曲 / 播放暂停 / 下一曲\n• 安卓端关闭 WebView 缓存并使用版本化资源链接，修复覆盖安装后仍显示旧版界面的问题\n• 「设置 → 基本设置 / 关于」均可手动检查更新；继续自动检测出口 IP 选择 GitHub / gh-proxy 线路",
   "published": "2026-12-23",
   "windows": {
-    "version": "3.3.0",
-    "url": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.3.0/XingheMusic-3.3.0-win-x64.exe",
-    "portableUrl": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.3.0/XingheMusic-3.3.0-win-x64-portable.zip",
-    "sha256": "27ba96d105a0486b45181dedfecd9079c679d49d9a61f3207752b3b47829f2e1"
+    "version": "3.4.0",
+    "url": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.4.0/XingheMusic-3.4.0-win-x64.exe",
+    "portableUrl": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.4.0/XingheMusic-3.4.0-win-x64-portable.zip",
+    "sha256": "6b1352c29b391af5989fb9caf36ffcd58bb546b301e6eb6bd061a12aa1d82b7c"
   },
   "android": {
-    "version": "3.3.0",
-    "url": "https://github.com/hfhzzdx/xinghe-music-android/releases/download/v3.3.0/XingheMusic-3.3.0-android-arm64.apk",
-    "sha256": "06bf5e749d7eb2b7e380a651929a8e47b3f8e525ec20fbbe672a3919b71f881a"
+    "version": "3.4.0",
+    "url": "https://github.com/hfhzzdx/xinghe-music-android/releases/download/v3.4.0/XingheMusic-3.4.0-android-arm64.apk",
+    "sha256": "06955376bf2735374037c821268d6183f7357313fa89fd8ddabbf5588566bc27"
   }
 }
