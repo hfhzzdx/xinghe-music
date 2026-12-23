@@ -888,6 +888,33 @@ const app = createApp({
             srcIdx++; continue
           }
           if(gen !== playGen) return
+          // 试听片段识别：原曲时长正常（≥80 秒或未知）但实际音频不足 60 秒 → 判定为试听片段，换下一个音源
+          const expectDur = Number(s.duration) || 0
+          let gotDur = audio.duration
+          if(!isFinite(gotDur) || gotDur <= 0){
+            gotDur = await new Promise((resolve) => {
+              let done = false
+              const finish = (v) => {
+                if(done) return
+                done = true
+                clearTimeout(tm)
+                try{ audio.removeEventListener('loadedmetadata', onM); audio.removeEventListener('durationchange', onM) }catch(e){}
+                resolve(v)
+              }
+              const onM = () => { if(isFinite(audio.duration) && audio.duration > 0) finish(audio.duration) }
+              const tm = setTimeout(() => finish(audio.duration), 2500)
+              audio.addEventListener('loadedmetadata', onM)
+              audio.addEventListener('durationchange', onM)
+            })
+          }
+          if(gen !== playGen) return
+          if(isFinite(gotDur) && gotDur > 0 && gotDur < 60 && (!expectDur || expectDur >= 80)){
+            try{ audio.pause() }catch(e){}
+            try{ audio.removeAttribute('src'); audio.load() }catch(e){}
+            lastErr = '音源仅返回试听片段（' + Math.round(gotDur) + ' 秒）'
+            srcIdx++
+            continue
+          }
           playing.value = true
           autoSkipCount = 0
           lastPos = audio.currentTime || resumeAt

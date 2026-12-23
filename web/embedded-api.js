@@ -191,80 +191,95 @@
       pic: (t.album && t.album.picUrl || '').replace(/^http:/, 'https:')
     }
   }
-  // 网易搜索多端点降级：/api/search/get/web 被风控时常返回 405「操作频繁」，
-  // 依次尝试老接口 /api/search/get 与 /api/cloudsearch/pc，被限流的端点临时跳过 2 分钟
-  const wySearchBadUntil = {}
-  function wySearchIsBad(ep){ return wySearchBadUntil[ep] && Date.now() < wySearchBadUntil[ep] }
-  function wySearchBlocked(d){
-    const msg = String((d && (d.message || d.msg)) || '')
-    return !!d && (Number(d.code) === 405 || /操作频繁/.test(msg))
-  }
-  function wySearchNormalize(ep, r){
-    if (ep === 'cloud' && r && Array.isArray(r.songs)) {
-      r.songs = r.songs.map(s => (s && (s.ar || s.al)) ? {
-        id: s.id, name: s.name, artists: s.ar || [], album: s.al || {},
-        duration: s.dt != null ? s.dt : s.duration
-      } : s)
+  // 网易搜索（两个接口互备）：web 接口偶发限流/校验失败时自动换 cloudsearch
+  function mapWyCloudSong(t) {
+    const ar = Array.isArray(t.ar) ? t.ar : (Array.isArray(t.artists) ? t.artists : [])
+    const al = t.al || t.album || {}
+    return {
+      id: String(t.id || ''), name: t.name || '', platform: 'wy',
+      artists: ar.map(a => (a && a.name) || '').filter(Boolean).join('/'),
+      album: al.name || '',
+      duration: Math.floor((Number(t.dt || t.duration) || 0) / 1000),
+      pic: String(al.picUrl || '').replace(/^http:/, 'https:')
     }
-    return r
   }
-  async function wySearchResult(keyword, type, limit, offset) {
-    const q = encodeURIComponent(keyword)
+  function mapWyAny(t) {
+    const isWeb = t && (Array.isArray(t.artists) || (t.album && typeof t.album === 'object'))
+    return isWeb ? mapWySong(t) : mapWyCloudSong(t)
+  }
+  async function wySearchRaw(keyword, limit, type, offset) {
+    const q = `s=${encodeURIComponent(keyword)}&type=${type}&offset=${offset || 0}&total=true&limit=${limit}`
     const headers = { 'Referer': 'https://music.163.com/' }
-    const endpoints = [
-      ['get', `https://music.163.com/api/search/get?s=${q}&type=${type}&limit=${limit}&offset=${offset}`],
-      ['cloud', `https://music.163.com/api/cloudsearch/pc?s=${q}&type=${type}&limit=${limit}&offset=${offset}`],
-      ['web', `https://music.163.com/api/search/get/web?s=${q}&type=${type}&limit=${limit}&offset=${offset}&total=true`]
-    ]
+    const key = type === 1000 ? 'playlists' : 'songs'
     let lastErr = null
-    for (const [name, url] of endpoints) {
-      if (wySearchIsBad(name)) continue
+    for (const url of [
+      `https://music.163.com/api/search/get/web?${q}`,
+      `https://music.163.com/api/cloudsearch/pc?${q}`
+    ]) {
       try {
-        const d = await fetchJson(url, { headers, timeout: 10000 })
-        if (wySearchBlocked(d)) {
-          wySearchBadUntil[name] = Date.now() + 120000
-          lastErr = new Error(String((d && (d.message || d.msg)) || '搜索接口受限'))
-          continue
-        }
+        const d = await fetchJson(url, { headers, timeout: 6500 })
         const r = d && d.result
-        const hasData = r && ((type === 1 && Array.isArray(r.songs)) || (type !== 1 && Array.isArray(r.playlists)))
-        if (!hasData) { lastErr = new Error('搜索接口返回异常 code=' + (d && d.code)); continue }
-        return wySearchNormalize(name, r)
+        if (r && Array.isArray(r[key])) return { r, key }
+        lastErr = new Error((d && d.message) || ('返回异常 code=' + (d && d.code)))
       } catch (e) { lastErr = e }
     }
-    throw lastErr || new Error('搜索接口暂时不可用，请稍后再试')
+    throw lastErr || new Error('网易搜索失败')
   }
-
+  // QQ 音乐搜索兜底（网易接口被限流/校验时保证搜索可用）
+  async function qqSearchSongs(keyword, limit) {
+    limit = Math.min(Number(limit) || 20, 50)
+    const d = await fetchJson(`https://c.y.qq.com/soso/fcgi-bin/client_search_cp?p=1&n=${Math.min(50, limit * 2 + 10)}&w=${encodeURIComponent(keyword)}&format=json&cr=1&new_json=1&t=0`, {
+      headers: { 'Referer': 'https://y.qq.com/' }, timeout: 10000
+    })
+    const list = (((d || {}).data || {}).song || {}).list || []
+    if (!Array.isArray(list)) throw new Error('QQ 搜索返回异常')
+    const songs = list.map(s => ({
+      id: String(s.mid || s.id || ''), name: s.name || s.title || '', platform: 'qq',
+      artists: (s.singer || []).map(x => x.name).filter(Boolean).join('/'),
+      album: (s.album && s.album.name) || '',
+      duration: Number(s.interval) || 0,
+      pic: (s.album && s.album.mid) ? ('https://y.gtimg.cn/music/photo_new/T002R300x300M000' + s.album.mid + '.jpg') : ''
+    })).filter(s => s.id && s.name && !isJunkSong(s))
+    return { platform: 'qq', keyword, songs: dedupeSongs(songs).slice(0, limit) }
+  }
   async function wySearch(keyword, limit, keepJunk) {
     limit = Math.min(Number(limit) || 20, 50)
     const fetchN = keepJunk ? limit : Math.min(50, limit * 2 + 10)
-    const r = await wySearchResult(keyword, 1, fetchN, 0)
-    let songs = ((r || {}).songs || []).map(mapWySong)
+    const first = await wySearchRaw(keyword, fetchN, 1, 0)
+    let songs = (first.r.songs || []).map(mapWyAny)
     if (!keepJunk) {
       songs = songs.filter(s => !isJunkSong(s))
-      if (songs.length < Math.max(8, Math.floor(limit * 0.6))) {
+      // 过滤后数量偏少时再补一页（最多两页），尽量给出足够的干净结果
+      if (songs.length < Math.min(limit, 12)) {
         try {
-          const r2 = await wySearchResult(keyword, 1, 50, fetchN)
-          songs = songs.concat(((r2 || {}).songs || []).map(mapWySong).filter(s => !isJunkSong(s)))
+          const d2 = await wySearchRaw(keyword, 50, 1, fetchN)
+          songs = songs.concat((d2.r.songs || []).map(mapWyAny).filter(s => !isJunkSong(s)))
         } catch (e) { /* 补页失败忽略 */ }
       }
       songs = dedupeSongs(songs)
     }
     return { platform: 'wy', keyword, songs: songs.slice(0, limit) }
   }
-  // 歌单搜索（网易云 type=1000）
+
+  // 歌单搜索（网易云 type=1000，双接口互备）
   async function wyPlaylistSearch(keyword, limit) {
     limit = Math.min(Number(limit) || 20, 50)
-    const r = await wySearchResult(keyword, 1000, limit, 0)
+    let r
+    try {
+      const res = await wySearchRaw(keyword, limit, 1000, 0)
+      r = res.r
+    } catch (e) {
+      throw new Error('歌单搜索暂不可用（' + ((e && e.message) || '网络异常') + '）')
+    }
     const list = (r.playlists || []).map(x => ({
       id: String(x.id), name: x.name,
-      cover: (x.coverImgUrl || x.cover || '').replace(/^http:/, 'https:'),
+      cover: String(x.coverImgUrl || x.cover || '').replace(/^http:/, 'https:'),
       creator: ((x.creator || {}).nickname) || '',
       playCount: x.playCount || x.playcount || 0,
       trackCount: x.trackCount || 0,
       description: x.description || ''
     }))
-    return { platform: 'wy', keyword, total: r.playlistCount || list.length, list }
+    return { platform: 'wy', keyword, total: r.playlistCount || r.playlist_count || list.length, list }
   }
 
   async function wyToplist() {
@@ -591,10 +606,22 @@
   }
 
   // ---------------- 聚合搜索 ----------------
-  // 聚合搜索：仅使用内置网易源（已停用其他音源，避免错配）
+  // 聚合搜索：优先网易源；网易接口被限流/校验时自动改用 QQ 音乐搜索兜底
   async function allSearch(keyword, limit) {
-    const r = await wySearch(keyword, limit)
-    return { platform: 'all', keyword, songs: (r.songs || []).map(s => Object.assign({ platform: 'wy' }, s)) }
+    const lim = Math.min(Number(limit) || 20, 50)
+    let songs = [], wyErr = null
+    try {
+      const r = await wySearch(keyword, lim)
+      songs = (r.songs || []).map(s => Object.assign({ platform: 'wy' }, s))
+    } catch (e) { wyErr = e }
+    if (!songs.length) {
+      try {
+        const q = await qqSearchSongs(keyword, lim)
+        if (q.songs && q.songs.length) songs = q.songs
+      } catch (e) { if (!wyErr) wyErr = e }
+    }
+    if (!songs.length && wyErr) throw new Error('搜索服务暂不可用：' + ((wyErr && wyErr.message) || '网络异常'))
+    return { platform: 'all', keyword, songs: songs.slice(0, lim) }
   }
 
 // ---------------- QQ / 喜马拉雅 / 汽水 歌单 ----------------
