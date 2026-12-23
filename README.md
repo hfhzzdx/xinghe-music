@@ -1,4 +1,4 @@
-> **来源声明**：本仓库 fork 自 [hfhzzdx/xinghe-music](https://github.com/hfhzzdx/xinghe-music)，原作者未声明开源协议，版权归原作者所有。本 fork 仅供个人技术学习与交流，不商用、不收费，请尊重版权、支持正版。
+> **来源声明**：本仓库 fork 自 [hfhzzdx/xinghe-music](https://github.com/hfhzzdx/xinghe-music)，遵循上游非商业学习许可，禁止商用与对外公开部署议，版权归原作者所有。本 fork 仅供个人技术学习与交流，不商用、不收费，请尊重版权、支持正版。
 
 # 星河音乐 · Xinghe Music
 
