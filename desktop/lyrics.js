@@ -16,7 +16,8 @@
   var lastNext = null
   var lastPos = null
   // 播放进度状态：主应用每 500ms 校准一次，歌词窗本地按 rAF 插值实现平滑逐字高亮
-  var state = { active: false, playing: false, time: 0, lineStart: 0, lineEnd: 0, recvAt: 0 }
+  // singEnd 为估算的“演唱结束时间”（不含句尾间奏），优先用于逐字填充进度
+  var state = { active: false, playing: false, time: 0, lineStart: 0, lineEnd: 0, singEnd: 0, recvAt: 0 }
   var charInfo = null
   var lastMeasureKey = ''
   var measureCanvas = document.createElement('canvas')
@@ -97,7 +98,8 @@
     if (!state.active) { setFillPx(0); return }
     var elapsed = state.time
     if (state.playing) elapsed += Math.max(0, (performance.now() - state.recvAt) / 1000)
-    var dur = state.lineEnd - state.lineStart
+    var bound = state.singEnd > state.lineStart ? state.singEnd : state.lineEnd
+    var dur = bound - state.lineStart
     var p = dur > 0 ? (elapsed - state.lineStart) / dur : 1
     if (p < 0) p = 0
     if (p > 1) p = 1
@@ -143,7 +145,7 @@
       lastLine = '等待播放…'
       lastNext = ''
       lastPos = 'tl'
-      state.active = false; state.playing = false; state.time = 0; state.lineStart = 0; state.lineEnd = 0
+      state.active = false; state.playing = false; state.time = 0; state.lineStart = 0; state.lineEnd = 0; state.singEnd = 0
       setFillPx(0)
       return
     }
@@ -162,6 +164,7 @@
     state.time = Number(d.time) || 0
     state.lineStart = Number(d.lineStart) || 0
     state.lineEnd = Number(d.lineEnd) || 0
+    state.singEnd = Number(d.lineSingEnd) || 0
     state.recvAt = performance.now()
     var switched = (lastLine !== line) || (lastPos !== pos)
     if (switched) {

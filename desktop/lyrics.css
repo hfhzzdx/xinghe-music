@@ -30,7 +30,7 @@ body { font-family: "Microsoft YaHei", "PingFang SC", -apple-system, "Segoe UI",
 
 /* 高亮行（当前唱句 + 译文）：位置随句序交替：偶数句左上、奇数句右下 */
 .line-block { position: absolute; z-index: 2; max-width: 92%; }
-.line-block.pos-tl { left: 20px; right: 20px; top: calc(11px + var(--fs, 26px) * .62); }
+.line-block.pos-tl { left: 20px; right: 20px; top: calc(13px + var(--fs, 26px) * .72); }
 .line-block.pos-br { right: 18px; bottom: 10px; left: auto; max-width: 80%; }
 .line-block.switch-tl { animation: enterTL .46s cubic-bezier(.2, .85, .25, 1); }
 .line-block.switch-br { animation: enterBR .46s cubic-bezier(.2, .85, .25, 1); }
@@ -70,11 +70,11 @@ body { font-family: "Microsoft YaHei", "PingFang SC", -apple-system, "Segoe UI",
 
 /* 另一行：显示下一句歌词（无前缀），与高亮行位置相反 */
 .next {
-  position: absolute; z-index: 1; font-size: .5em; line-height: 1.38; color: rgba(255, 255, 255, .52);
+  position: absolute; z-index: 1; font-size: .8em; line-height: 1.32; color: rgba(255, 255, 255, .6);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .next.pos-br { right: 18px; bottom: 11px; left: auto; max-width: 92%; text-align: right; }
-.next.pos-tl { left: 20px; right: 150px; top: calc(11px + var(--fs, 26px) * .62); text-align: left; }
+.next.pos-tl { left: 20px; right: 150px; top: calc(13px + var(--fs, 26px) * .72); text-align: left; }
 .next:empty { display: none; }
 .next.swap { animation: nextIn .4s cubic-bezier(.2, .85, .25, 1); }
 @keyframes nextIn {

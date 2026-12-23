@@ -2,7 +2,7 @@
 const { createApp, ref, computed, onMounted, watch, nextTick } = Vue
 
 // 版本号（发布新版本时与 package.json / 服务端 / 内嵌引擎同步修改）
-const APP_VERSION = '3.7.0'
+const APP_VERSION = '3.7.1'
 // 合规模式：不内置任何音源（含第三方聚合脚本与内置直连源），仅允许用户自行导入合法音源
 const COMPLIANCE_MODE = true
 const UPDATE_MANIFEST_URL = 'https://raw.githubusercontent.com/hfhzzdx/xinghe-music/main/update.json'
@@ -1167,13 +1167,51 @@ const app = createApp({
       for(let i=0;i<arr.length;i++){ if(arr[i].t<=t+0.2) idx=i; else break }
       return idx
     })
+    // 估算一句歌词的“实际演唱结束时间”（剔除句尾间奏/留白）：用全曲正常歌词行的中位字速 × 当前行字数
+    let lyricSpeedCache = { arr: null, med: 0 }
+    function lyricCharCount(text){ return Array.from(String(text||'').replace(/\s+/g,'')).length }
+    function lyricIsSungLine(text){
+      const s = String(text||'').trim()
+      return !!s && !/^(♪+|…+|\.{3,}|-+|作词|作曲|编曲|制作人|词[:：]|曲[:：]|OP[:：]|SP[:：])/.test(s)
+    }
+    function lyricMedianSpeed(arr){
+      if(lyricSpeedCache.arr === arr) return lyricSpeedCache.med
+      const sp = []
+      for(let k=0;k+1<arr.length;k++){
+        const a=arr[k], b=arr[k+1]
+        if(!a || !b || !lyricIsSungLine(a.text)) continue
+        const d = Number(b.t) - Number(a.t)
+        if(!(d >= 1 && d <= 12)) continue
+        const c = lyricCharCount(a.text)
+        if(c < 2) continue
+        sp.push(c / d)
+      }
+      let med = 0
+      if(sp.length){ sp.sort((x,y)=>x-y); med = sp[Math.floor(sp.length/2)] }
+      lyricSpeedCache = { arr, med }
+      return med
+    }
+    function estimateLineSingEnd(arr, i, start, end){
+      const dur = end - start
+      if(!(dur > 0.2)) return end
+      const cur = arr[i]
+      if(!cur || !lyricIsSungLine(cur.text)) return end
+      const n = lyricCharCount(cur.text)
+      if(!n) return end
+      const med = lyricMedianSpeed(arr)
+      if(!(med > 0)) return end
+      const est = n / med
+      // 下限避免独字/短句一闪而过；上限不超过到下一句的整段时间
+      const lo = Math.min(dur, Math.max(0.9, n * 0.16))
+      return start + Math.min(dur, Math.max(lo, est))
+    }
     let lastDesktopLyricKey = ''
     function syncDesktopLyric(force){
       if(!isElectron || !window.desktopAPI || typeof window.desktopAPI.lyricsUpdate !== 'function') return
       const s = current.value
       let payload
       if(!s){
-        payload = { active:false, song:'', artist:'', line:'', trans:'', next:'', playing:false, accent: desktopLyricColor.value || themeAccent(), size: desktopLyricSize.value, opacity: desktopLyricOpacity.value, time:0, lineStart:0, lineEnd:0, lineIndex:0 }
+        payload = { active:false, song:'', artist:'', line:'', trans:'', next:'', playing:false, accent: desktopLyricColor.value || themeAccent(), size: desktopLyricSize.value, opacity: desktopLyricOpacity.value, time:0, lineStart:0, lineEnd:0, lineSingEnd:0, lineIndex:0 }
       }else{
         const i = lyricIndex.value
         const cur = i>=0 ? lyrics.value[i] : null
@@ -1185,6 +1223,7 @@ const app = createApp({
           else if(duration.value && duration.value > lineStart) lineEnd = duration.value
           else lineEnd = lineStart + 6
         }
+        const lineSingEnd = cur ? Math.round(estimateLineSingEnd(lyrics.value, i, lineStart, lineEnd) * 100) / 100 : 0
         payload = {
           active:true, song:s.name||'', artist:s.artists||'',
           line: cur ? (cur.text||'') : (lyricLoading.value ? '歌词加载中…' : (lyrics.value.length ? '♪' : '暂无歌词')),
@@ -1192,7 +1231,7 @@ const app = createApp({
           next: nxt ? (nxt.text||'') : '',
           playing: !!wantPlaying, accent: desktopLyricColor.value || themeAccent(), size: desktopLyricSize.value,
           opacity: desktopLyricOpacity.value,
-          time: Math.round((audio.currentTime || 0) * 100) / 100, lineStart, lineEnd, lineIndex: i >= 0 ? i : 0
+          time: Math.round((audio.currentTime || 0) * 100) / 100, lineStart, lineEnd, lineSingEnd, lineIndex: i >= 0 ? i : 0
         }
       }
       const key = JSON.stringify(payload)

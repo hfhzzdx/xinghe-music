@@ -160,6 +160,7 @@ function sanitizeLyrics(p) {
     time: Math.max(0, Math.min(86400, Number(p.time) || 0)),
     lineStart: Math.max(0, Math.min(86400, Number(p.lineStart) || 0)),
     lineEnd: Math.max(0, Math.min(86400, Number(p.lineEnd) || 0)),
+    lineSingEnd: Math.max(0, Math.min(86400, Number(p.lineSingEnd) || 0)),
     lineIndex: Math.max(0, Math.min(100000, Math.round(Number(p.lineIndex) || 0)))
   }
 }
