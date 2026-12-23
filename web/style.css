@@ -502,3 +502,17 @@ img{-webkit-user-drag:none}
 .pa-btn.dl-btn,.fs-mode-btn.dl-btn{font-size:12px;font-weight:700;line-height:1}
 .pa-btn.dl-btn.on{color:var(--green-d);background:var(--green-l)}
 .fs-mode-btn.dl-btn.on{color:var(--green-d)}
+
+/* ---------- v3.5.0：桌面歌词字号 / 主题颜色设置 ---------- */
+.lyric-style-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:8px 0 4px}
+.lyric-style-label{font-size:12px;color:#5f6a64;flex:0 0 60px}
+.lyric-size-range{width:200px;accent-color:var(--green)}
+.lyric-size-val{font-size:11px;color:var(--muted);min-width:42px}
+.lyric-swatches{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.lyric-swatch{width:22px;height:22px;border-radius:50%;cursor:pointer;border:2px solid transparent;box-shadow:inset 0 0 0 1px rgba(0,0,0,.08);transition:transform .12s,border-color .12s;position:relative;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box}
+.lyric-swatch:hover{transform:scale(1.08)}
+.lyric-swatch.on{border-color:var(--text);box-shadow:0 0 0 2px var(--bg),0 0 0 3px var(--green)}
+.lyric-swatch.follow{width:auto;height:22px;border-radius:11px;padding:0 9px;font-size:11px;color:var(--muted);background:var(--bg-soft);border:1px solid var(--line)}
+.lyric-swatch.follow.on{color:var(--green-d);border-color:var(--green);background:var(--green-l);font-weight:600;box-shadow:none}
+.lyric-swatch.custom{background:conic-gradient(#f87171,#facc15,#3ec98a,#22d3ee,#a78bfa,#f472b6,#f87171);overflow:hidden}
+.lyric-swatch.custom input{position:absolute;inset:-4px;width:30px;height:30px;opacity:0;cursor:pointer;padding:0;border:0}

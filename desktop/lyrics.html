@@ -8,28 +8,30 @@
 <body>
   <div class="wrap" id="wrap">
     <div class="glow"></div>
-    <div class="controls">
-      <button id="prev" title="上一曲" aria-label="上一曲">
-        <svg viewBox="0 0 24 24" width="16" height="16"><path d="M6 5.5h2.2v13H6zM19 5.5v13L9.2 12z" fill="currentColor"/></svg>
-      </button>
-      <button id="toggle" title="播放 / 暂停" aria-label="播放或暂停">
-        <svg class="ico-play" viewBox="0 0 24 24" width="17" height="17"><path d="M8 5.2v13.6L19 12z" fill="currentColor"/></svg>
-        <svg class="ico-pause" viewBox="0 0 24 24" width="17" height="17"><path d="M6.5 5.2h3.6v13.6H6.5zM13.9 5.2h3.6v13.6h-3.6z" fill="currentColor"/></svg>
-      </button>
-      <button id="next" title="下一曲" aria-label="下一曲">
-        <svg viewBox="0 0 24 24" width="16" height="16"><path d="M15.8 5.5H18v13h-2.2zM5 5.5v13L14.8 12z" fill="currentColor"/></svg>
-      </button>
+    <div class="top">
+      <div class="now">
+        <div class="meta"><span class="song" id="song">星河音乐</span><span class="artist" id="artist"></span></div>
+        <div class="line" id="line">等待播放…</div>
+        <div class="trans" id="trans"></div>
+      </div>
+      <div class="actions">
+        <button id="prev" title="上一曲" aria-label="上一曲">
+          <svg viewBox="0 0 24 24" width="16" height="16"><path d="M6 5.5h2.2v13H6zM19 5.5v13L9.2 12z" fill="currentColor"/></svg>
+        </button>
+        <button id="toggle" title="播放 / 暂停" aria-label="播放或暂停">
+          <svg class="ico-play" viewBox="0 0 24 24" width="17" height="17"><path d="M8 5.2v13.6L19 12z" fill="currentColor"/></svg>
+          <svg class="ico-pause" viewBox="0 0 24 24" width="17" height="17"><path d="M6.5 5.2h3.6v13.6H6.5zM13.9 5.2h3.6v13.6h-3.6z" fill="currentColor"/></svg>
+        </button>
+        <button id="next" title="下一曲" aria-label="下一曲">
+          <svg viewBox="0 0 24 24" width="16" height="16"><path d="M15.8 5.5H18v13h-2.2zM5 5.5v13L14.8 12z" fill="currentColor"/></svg>
+        </button>
+        <button id="close" title="关闭桌面歌词" aria-label="关闭桌面歌词">
+          <svg viewBox="0 0 24 24" width="13" height="13"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
+      </div>
     </div>
-    <div class="main">
-      <div class="meta"><span class="song" id="song">星河音乐</span><span class="artist" id="artist"></span></div>
-      <div class="line" id="line">等待播放…</div>
-      <div class="trans" id="trans"></div>
+    <div class="bottom">
       <div class="next" id="nextLine"></div>
-    </div>
-    <div class="side">
-      <button id="close" title="关闭桌面歌词" aria-label="关闭桌面歌词">
-        <svg viewBox="0 0 24 24" width="13" height="13"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-      </button>
     </div>
   </div>
   <script src="lyrics.js"></script>

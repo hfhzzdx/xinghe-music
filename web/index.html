@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#ffffff">
 <title>星河音乐 · Xinghe Music</title>
-<link rel="stylesheet" href="style.css?v=3.4.2">
+<link rel="stylesheet" href="style.css?v=3.5.0">
 </head>
 <body>
 <div id="app" v-cloak>
@@ -350,7 +350,22 @@
             <template v-if="isElectron">
               <div class="set-subtitle">桌面歌词</div>
               <label class="chk"><input type="checkbox" v-model="desktopLyricOn"> 在桌面显示悬浮歌词（可拖动，支持上一曲 / 播放暂停 / 下一曲）</label>
-              <div class="set-hint">桌面歌词窗口会始终置顶显示当前歌词、译文与下一句；也可点击底部播放器上的「词」按钮快速开关。</div>
+              <div class="lyric-style-row">
+                <span class="lyric-style-label">歌词大小</span>
+                <input type="range" min="16" max="48" step="1" v-model.number="desktopLyricSize" class="lyric-size-range">
+                <span class="lyric-size-val">{{ desktopLyricSize }} px</span>
+              </div>
+              <div class="lyric-style-row">
+                <span class="lyric-style-label">主题颜色</span>
+                <span class="lyric-swatches">
+                  <span class="lyric-swatch follow" :class="{on:!desktopLyricColor}" @click="desktopLyricColor=''" title="跟随应用主题">主题</span>
+                  <span v-for="c in lyricColorPresets" :key="c" class="lyric-swatch" :class="{on:desktopLyricColor===c}" :style="{background:c}" @click="desktopLyricColor=c" :title="c"></span>
+                  <label class="lyric-swatch custom" :class="{on:desktopLyricColor && lyricColorPresets.indexOf(desktopLyricColor)<0}" title="自定义颜色">
+                    <input type="color" :value="desktopLyricColor || '#3ec98a'" @input="desktopLyricColor=$event.target.value">
+                  </label>
+                </span>
+              </div>
+              <div class="set-hint">歌词窗口左上显示当前歌词、右下显示下一句，切换时下一句会提升到左上；可拖动窗口移动、拖动窗口边缘调整大小，字号与位置会自动记忆。</div>
             </template>
             <template v-if="isNativeCap">
               <div class="set-subtitle">车载蓝牙歌词</div>
@@ -584,7 +599,7 @@
 </div>
 
 <script src="vendor/vue.global.prod.js"></script>
-<script src="embedded-api.js?v=3.4.2"></script>
-<script src="app.js?v=3.4.2"></script>
+<script src="embedded-api.js?v=3.5.0"></script>
+<script src="app.js?v=3.5.0"></script>
 </body>
 </html>

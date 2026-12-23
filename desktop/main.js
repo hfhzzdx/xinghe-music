@@ -154,6 +154,7 @@ function sanitizeLyrics(p) {
     song: cut(p.song, 120), artist: cut(p.artist, 120),
     line: cut(p.line, 300), trans: cut(p.trans, 300), next: cut(p.next, 300),
     playing: !!p.playing,
+    size: Math.max(16, Math.min(48, Math.round(Number(p.size) || 26))),
     accent: /^#[0-9a-fA-F]{3,8}$/.test(String(p.accent || '')) ? String(p.accent) : '#3ec98a'
   }
 }
@@ -181,12 +182,27 @@ function clampLyricsPos(pos, width, height) {
   }
   return { x: Math.round(x), y: Math.round(y), width: Math.round(w), height: Math.round(h) }
 }
+let lastLyricsSize = 0
+// 字号变大时自动保证窗口高度足够（只增高不缩小，用户手动拉大过的尺寸保持不变）
+function ensureLyricsHeight(size) {
+  if (!lyricsWin || lyricsWin.isDestroyed()) return
+  const minH = Math.min(300, Math.max(110, Math.round((Number(size) || 26) * 2.25 + 64)))
+  try {
+    const b = lyricsWin.getBounds()
+    if (b.height >= minH) return
+    const grow = minH - b.height
+    const area = screen.getDisplayMatching(b).workArea
+    let y = b.y - grow
+    if (y < area.y) y = area.y
+    lyricsWin.setBounds({ x: b.x, y, width: b.width, height: minH })
+  } catch (e) {}
+}
 function openLyricsWindow() {
   if (lyricsWin && !lyricsWin.isDestroyed()) {
     if (!lyricsWin.isVisible()) lyricsWin.showInactive()
     return
   }
-  const pos = clampLyricsPos(readPref().lyricsPos, 820, 132)
+  const pos = clampLyricsPos(readPref().lyricsPos, 860, 150)
   lyricsWin = new BrowserWindow({
     width: pos.width, height: pos.height, x: pos.x, y: pos.y,
     frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false,
@@ -203,6 +219,8 @@ function openLyricsWindow() {
   lyricsWin.loadFile(path.join(__dirname, 'lyrics.html'))
   lyricsWin.once('ready-to-show', () => {
     if (lyricsWin && !lyricsWin.isDestroyed()) lyricsWin.showInactive()
+    lastLyricsSize = lyricsPayload ? lyricsPayload.size : 0
+    ensureLyricsHeight(lyricsPayload ? lyricsPayload.size : 26)
     if (lyricsPayload && lyricsWin && !lyricsWin.isDestroyed()) {
       try { lyricsWin.webContents.send('lyrics-data', lyricsPayload) } catch (e) {}
     }
@@ -242,9 +260,16 @@ ipcMain.on('lyrics-toggle', (e, open) => {
 })
 ipcMain.on('lyrics-update', (e, payload) => {
   if (!mainWindow || mainWindow.isDestroyed() || e.sender !== mainWindow.webContents) return
+  const prevSize = lyricsPayload ? lyricsPayload.size : 0
   lyricsPayload = sanitizeLyrics(payload)
-  if (lyricsWin && !lyricsWin.isDestroyed() && !lyricsWin.webContents.isLoading()) {
-    try { lyricsWin.webContents.send('lyrics-data', lyricsPayload) } catch (er) {}
+  if (lyricsWin && !lyricsWin.isDestroyed()) {
+    if (lyricsPayload.size !== prevSize || lyricsPayload.size !== lastLyricsSize) {
+      lastLyricsSize = lyricsPayload.size
+      ensureLyricsHeight(lyricsPayload.size)
+    }
+    if (!lyricsWin.webContents.isLoading()) {
+      try { lyricsWin.webContents.send('lyrics-data', lyricsPayload) } catch (er) {}
+    }
   }
 })
 ipcMain.on('lyrics-ready', (e) => {
