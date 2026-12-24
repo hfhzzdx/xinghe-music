@@ -9,6 +9,7 @@ const fs = require('fs')
 const { spawn } = require('child_process')
 const net = require('net')
 let tray = null
+let trayTipShown = false
 
 let serverProc = null
 let serverPort = 0
@@ -131,16 +132,45 @@ async function createWindow() {
     if (minToTray && !app.isQuitting) {
       e.preventDefault()
       mainWindow.hide()
+      // 关闭播放器（最小化到托盘）时同步收起桌面歌词，避免歌词窗孤零零留在桌面
+      if (lyricsWin && !lyricsWin.isDestroyed()) {
+        try { lyricsWin.hide() } catch (er) {}
+      }
+      if (!trayTipShown && tray && !tray.isDestroyed()) {
+        trayTipShown = true
+        try {
+          tray.displayBalloon({ title: '星河音乐', content: '已最小化到系统托盘，点击托盘图标可重新打开', iconType: 'info' })
+        } catch (er) {}
+      }
     }
   })
-  mainWindow.on('closed', () => { mainWindow = null })
+  // 从托盘重新显示播放器时，把随播放器收起的桌面歌词一并恢复
+  mainWindow.on('show', () => {
+    if (lyricsWin && !lyricsWin.isDestroyed() && !lyricsWin.isVisible()) {
+      try { lyricsWin.showInactive() } catch (er) {}
+    }
+  })
+  mainWindow.on('closed', () => {
+    mainWindow = null
+    // 主窗口真正关闭（未最小化到托盘）时一并关闭桌面歌词并退出应用：
+    // 之前歌词窗作为独立窗口存活，导致关掉播放器后歌词还不退、window-all-closed 也不触发
+    closeLyricsWindow()
+    try { if (!app.isQuitting) app.quit() } catch (er) {}
+  })
 }
 
 function loadMinToTray() {
   try {
-    const fs = require('fs')
     const p = path.join(app.getPath('userData'), 'pref.json')
-    if (fs.existsSync(p)) return !!JSON.parse(fs.readFileSync(p, 'utf8')).minToTray
+    if (fs.existsSync(p)) {
+      const d = JSON.parse(fs.readFileSync(p, 'utf8'))
+      if (d && Object.prototype.hasOwnProperty.call(d, 'minToTray')) return !!d.minToTray
+    }
+  } catch (e) {}
+  // 兜底：早期版本只在 store.json 里保存过该开关
+  try {
+    const s = readStore()
+    if (Object.prototype.hasOwnProperty.call(s, 'xinghe_minToTray')) return JSON.parse(s['xinghe_minToTray']) === true
   } catch (e) {}
   return false
 }
@@ -154,8 +184,15 @@ function sanitizeLyrics(p) {
     song: cut(p.song, 120), artist: cut(p.artist, 120),
     line: cut(p.line, 300), trans: cut(p.trans, 300), next: cut(p.next, 300),
     playing: !!p.playing,
+    syncing: !!p.syncing,
     size: Math.max(16, Math.min(48, Math.round(Number(p.size) || 26))),
-    accent: /^#[0-9a-fA-F]{3,8}$/.test(String(p.accent || '')) ? String(p.accent) : '#3ec98a'
+    accent: /^#[0-9a-fA-F]{3,8}$/.test(String(p.accent || '')) ? String(p.accent) : '#3ec98a',
+    opacity: Math.max(0.2, Math.min(1, Number(p.opacity) || 1)),
+    time: Math.max(0, Math.min(86400, Number(p.time) || 0)),
+    lineStart: Math.max(0, Math.min(86400, Number(p.lineStart) || 0)),
+    lineEnd: Math.max(0, Math.min(86400, Number(p.lineEnd) || 0)),
+    lineSingEnd: Math.max(0, Math.min(86400, Number(p.lineSingEnd) || 0)),
+    lineIndex: Math.max(0, Math.min(100000, Math.round(Number(p.lineIndex) || 0)))
   }
 }
 function clampLyricsPos(pos, width, height) {
@@ -186,7 +223,7 @@ let lastLyricsSize = 0
 // 字号变大时自动保证窗口高度足够（只增高不缩小，用户手动拉大过的尺寸保持不变）
 function ensureLyricsHeight(size) {
   if (!lyricsWin || lyricsWin.isDestroyed()) return
-  const minH = Math.min(300, Math.max(110, Math.round((Number(size) || 26) * 2.25 + 64)))
+  const minH = Math.min(300, Math.max(120, Math.round((Number(size) || 26) * 2.7 + 84)))
   try {
     const b = lyricsWin.getBounds()
     if (b.height >= minH) return
@@ -221,9 +258,15 @@ function openLyricsWindow() {
     if (lyricsWin && !lyricsWin.isDestroyed()) lyricsWin.showInactive()
     lastLyricsSize = lyricsPayload ? lyricsPayload.size : 0
     ensureLyricsHeight(lyricsPayload ? lyricsPayload.size : 26)
-    if (lyricsPayload && lyricsWin && !lyricsWin.isDestroyed()) {
-      try { lyricsWin.webContents.send('lyrics-data', lyricsPayload) } catch (e) {}
+    // 首帧渲染时窗口可能尚未完成布局（填充层宽度为 0）；显示后补发几次，确保暂停状态下也能正确画出进度条
+    const pushPayload = () => {
+      if (!lyricsWin || lyricsWin.isDestroyed() || !lyricsPayload) return
+      try { if (!lyricsWin.webContents.isLoading()) lyricsWin.webContents.send('lyrics-data', lyricsPayload) } catch (e) {}
     }
+    pushPayload()
+    setTimeout(pushPayload, 160)
+    setTimeout(pushPayload, 600)
+    setTimeout(pushPayload, 1600)
   })
   const persistPos = () => {
     clearTimeout(lyricsSaveTimer)
@@ -247,6 +290,14 @@ function openLyricsWindow() {
   })
   lyricsWin.webContents.on('will-navigate', (e) => e.preventDefault())
   lyricsWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  // 系统长时间卡顿/歌词窗渲染进程异常退出后自动恢复，避免进度条一直“丢失”
+  lyricsWin.webContents.on('render-process-gone', () => {
+    if (!lyricsWin || lyricsWin.isDestroyed()) return
+    setTimeout(() => {
+      if (!lyricsWin || lyricsWin.isDestroyed() || !lyricsWin.webContents) return
+      try { lyricsWin.webContents.reload() } catch (e) {}
+    }, 800)
+  })
 }
 function closeLyricsWindow() {
   const w = lyricsWin
@@ -293,22 +344,36 @@ ipcMain.on('lyrics-command', (e, action) => {
 })
 ipcMain.on('lyrics-disable', (e) => {
   if (!lyricsWin || e.sender !== lyricsWin.webContents) return
+  // 用户主动点歌词窗 X 关闭：即使主窗口已关闭/不可用，也持久化关闭状态，避免重启软件后歌词又自动弹出
+  try {
+    const store = readStore()
+    if (store['xinghe_desktopLyricOn'] !== 'false') {
+      store['xinghe_desktopLyricOn'] = 'false'
+      writeStore(store)
+    }
+  } catch (er) {}
   closeLyricsWindow()
   if (mainWindow && !mainWindow.isDestroyed()) {
     try { mainWindow.webContents.send('lyrics-state', false) } catch (er) {}
   }
 })
 
+function showMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  try { mainWindow.show(); mainWindow.focus() } catch (e) {}
+}
 function createTray() {
   try {
     const icon = path.join(__dirname, 'icon.png')
     tray = new Tray(require('fs').existsSync(icon) ? icon : process.execPath)
     tray.setToolTip('星河音乐')
     tray.setContextMenu(Menu.buildFromTemplate([
-      { label: '显示主窗口', click: () => mainWindow && mainWindow.show() },
+      { label: '显示主窗口', click: () => showMainWindow() },
       { label: '退出', click: () => { app.isQuitting = true; app.quit() } }
     ]))
-    tray.on('double-click', () => mainWindow && mainWindow.show())
+    // Windows 习惯：单击托盘图标即恢复窗口（双击也保留）
+    tray.on('click', () => showMainWindow())
+    tray.on('double-click', () => showMainWindow())
   } catch (e) { console.log('托盘创建失败（不影响主功能）', e.message) }
 }
 

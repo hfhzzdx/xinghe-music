@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#ffffff">
 <title>星河音乐 · Xinghe Music</title>
-<link rel="stylesheet" href="style.css?v=3.5.0">
+<link rel="stylesheet" href="style.css?v=3.8.1">
 </head>
 <body>
 <div id="app" v-cloak>
@@ -71,7 +71,7 @@
             <input v-model="keyword" @input="onKeywordInput" @keyup.enter="doSearch" class="import-input" placeholder="输入歌曲名 / 歌手名，输入即搜…" type="search">
             <button class="btn-green" @click="doSearch">搜索</button>
           </div>
-          <p class="hint-sub">聚合搜索 · 同时搜索网易云音乐与 QQ 音乐的歌曲和歌单，可按平台筛选；搜索结果点击为临时播放，播完回到原播放列表</p>
+          <p class="hint-sub">聚合搜索 · 同时搜索网易云音乐、QQ 音乐与汽水音乐的歌曲和歌单，可按平台筛选；搜索结果点击为临时播放，播完回到原播放列表</p>
           <p class="hint-sub">歌单导入请前往「音乐馆 → 打开歌单」</p>
         </div>
         <div v-else>
@@ -110,7 +110,7 @@
           <span :class="{on:hallSort==='new'}" @click="hallSort='new'; loadPlaylists()">最新</span>
           <span class="hall-open" @click="showImportModal=true">＋ 打开歌单 ▾</span>
         </div>
-        <div class="cat-panel" v-if="showCats && hallPlatform==='wy'">
+        <div class="cat-panel" v-if="showCats">
           <div class="cat-group" v-for="(items, gname) in categories" :key="gname">
             <div class="cat-gname">{{ gname }}</div>
             <div class="cat-tags">
@@ -119,11 +119,12 @@
           </div>
           <div class="cat-group">
             <div class="cat-gname">当前筛选</div>
-            <div class="cat-tags"><span class="cat-tag on">{{ hallCat }}</span><span class="cat-tag" @click="hallCat='全部'; loadPlaylists()">全部</span></div>
+            <div class="cat-tags"><span class="cat-tag on">{{ hallCat }}</span><span class="cat-tag" v-if="hallCat!=='全部'" @click="pickCat('全部')">全部</span></div>
           </div>
+          <div class="cat-group" v-if="!Object.keys(categories).length"><div class="cat-tags"><span class="cat-tag on">加载分类中…</span></div></div>
         </div>
         <div class="hall-toolbar">
-          <button class="cat-toggle" v-if="hallPlatform==='wy'" @click="showCats=!showCats">{{ showCats?'收起分类':'分类筛选 ▾' }} · {{ hallCat }}</button>
+          <button class="cat-toggle" @click="showCats=!showCats; if(showCats && !Object.keys(categories).length) loadPlaylists()">{{ showCats?'收起分类':'分类筛选 ▾' }} · {{ hallCat }}</button>
           <span class="hall-home-tab" v-if="hallPlatform!=='wy'">{{ hallPlatform==='qq' ? 'QQ音乐歌单广场' : '汽水音乐推荐歌单' }} · {{ hallSort==='new' ? '按创建时间倒序' : '按热度倒序' }}</span>
           <span class="hall-loading" v-if="hallLoading">加载中…</span>
         </div>
@@ -142,9 +143,16 @@
       </section>
 
       <!-- ---------- 排行榜 ---------- -->
-      <section v-if="tab==='rank'" class="page rank-page">
+      <section v-if="tab==='rank'" class="page rank-page-wrap">
+        <div class="source-tabs rank-platforms">
+          <span v-for="p in rankPlatforms" :key="p.key" :class="{on: rankPlatform===p.key}" @click="switchRankPlatform(p.key)">{{ p.label }}</span>
+        </div>
+        <div class="rank-page">
         <div class="rank-list">
-          <div class="rank-item" :class="{on:curRank && curRank.id===r.id}" v-for="r in ranks" :key="r.id" @click="openRank(r)">{{ r.name }}</div>
+          <template v-for="g in rankGroups" :key="g.name || 'all'">
+            <div class="rank-group-title" v-if="g.name">{{ g.name }}</div>
+            <div class="rank-item" :class="{on:curRank && curRank.id===r.id}" v-for="r in g.list" :key="r.id" @click="openRank(r)">{{ r.name }}</div>
+          </template>
           <div v-if="!ranks.length" class="empty-small">加载榜单中…</div>
         </div>
         <div class="rank-detail">
@@ -159,6 +167,7 @@
           <song-table v-if="rankSongs.length" :touch="isTouch" :songs="rankSongs" :current="current" :favorites="favorites"
             @play="playSong" @fav="toggleFav" @download="downloadSong"></song-table>
           <div v-else class="empty">选择一个榜单查看曲目</div>
+        </div>
         </div>
       </section>
 
@@ -266,7 +275,7 @@
           <template v-if="curSetting==='basic'">
             <h3>基本设置</h3>
             <label class="chk"><input type="checkbox" v-model="showAnim" @change="saveAllCfg"> 显示动画效果</label>
-            <label class="chk"><input type="checkbox" v-model="minToTray" @change="notifyDesktop;saveAllCfg"> 关闭窗口时不退出软件，最小化到系统托盘</label>
+            <label class="chk"><input type="checkbox" v-model="minToTray" @change="saveAllCfg();notifyDesktop()"> 关闭窗口时不退出软件，最小化到系统托盘</label>
             <div class="set-subtitle">主题颜色</div>
             <div class="theme-swatches">
               <span v-for="t in themes" :key="t.key" class="swatch" :class="[t.key,{on:theme===t.key}]" :style="{background:t.color}" @click="setTheme(t.key)" :title="t.label"></span>
@@ -365,7 +374,25 @@
                   </label>
                 </span>
               </div>
-              <div class="set-hint">歌词窗口左上显示当前歌词、右下显示下一句，切换时下一句会提升到左上；可拖动窗口移动、拖动窗口边缘调整大小，字号与位置会自动记忆。</div>
+              <div class="lyric-style-row">
+                <span class="lyric-style-label">不透明度</span>
+                <input type="range" min="0.2" max="1" step="0.05" v-model.number="desktopLyricOpacity" class="lyric-size-range lyric-opacity-range">
+                <span class="lyric-size-val">{{ Math.round(desktopLyricOpacity*100) }}%</span>
+              </div>
+              <div class="set-hint">歌词窗口两行交替：高亮进度在左上时右下显示下一句，进度走到右下时左上显示再下一句，走到头后回到左上循环；当前歌词随播放进度逐字高亮。可拖动窗口移动、拖动边缘调整大小，字号、颜色、不透明度与位置会自动记忆。</div>
+            </template>
+            <template v-if="!isEmbedded">
+              <div class="set-subtitle">音频缓存</div>
+              <label class="chk"><input type="checkbox" v-model="cacheEnabled" @change="applyCacheConfig"> 缓存听过的歌曲，再次播放时优先读取本地缓存（不再从头换源）</label>
+              <div class="lyric-style-row">
+                <span class="lyric-style-label">缓存大小上限</span>
+                <input type="range" min="128" max="8192" step="128" v-model.number="cacheMaxMB" @change="applyCacheConfig" class="lyric-size-range">
+                <span class="lyric-size-val">{{ cacheMaxMB }} MB</span>
+              </div>
+              <div class="set-hint">缓存命中时直接播放本地文件；未命中则按启用的音源顺序解析并后台缓存。超出上限时自动删除最久未播放的缓存。当前已用 {{ cacheUsedText }}，共 {{ cacheStats.files || 0 }} 个缓存文件。
+                <button class="mini-btn" @click="clearAudioCache">清空缓存</button>
+                <button class="mini-btn" @click="refreshCacheStats">刷新</button>
+              </div>
             </template>
             <template v-if="isNativeCap">
               <div class="set-subtitle">车载蓝牙歌词</div>
@@ -423,7 +450,7 @@
               <div class="about-logo">✦</div>
               <div class="about-name">星河音乐 Xinghe Music</div>
               <div class="about-ver">v{{ appVersion }} · 合规版</div>
-              <p>合规模式：不内置任何音源，仅支持自行导入合法音源；支持多平台列表导入、网易云 / QQ 音乐聚合搜索与音乐馆歌单、播放断线自动换源续播、自定义音源、本地收藏/历史/下载、桌面歌词（Windows）与版本更新检测。</p>
+              <p>合规模式：不内置任何音源，仅支持自行导入合法音源；支持多平台列表导入、网易云 / QQ 音乐 / 汽水音乐聚合搜索与音乐馆歌单分类、三平台排行榜、播放断线自动换源续播、本地音频缓存、自定义音源、本地收藏/历史/下载、桌面歌词（Windows）与版本更新检测。</p>
               <p class="about-tip">本软件仅供个人学习研究，不存储或提供任何音乐内容；请遵守当地法律法规，尊重版权，支持正版。禁止商业使用、二次分发或对外公开部署。如权利人认为内容侵权，请通过仓库 Issues 联系处理。</p>
               <button class="btn-outline update-check-btn" @click="checkUpdate({verbose:true, force:true})" :disabled="updateChecking">{{ updateChecking ? '检查中…' : '检查更新' }}</button>
             </div>
@@ -599,7 +626,7 @@
 </div>
 
 <script src="vendor/vue.global.prod.js"></script>
-<script src="embedded-api.js?v=3.5.0"></script>
-<script src="app.js?v=3.5.0"></script>
+<script src="embedded-api.js?v=3.8.1"></script>
+<script src="app.js?v=3.8.1"></script>
 </body>
 </html>

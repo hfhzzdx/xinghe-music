@@ -1,17 +1,17 @@
 {
-  "latest": "3.5.0",
+  "latest": "3.8.1",
   "minVersion": "3.3.0",
-  "notes": "v3.5.0 桌面歌词升级\n\n• 新布局：左上显示当前歌词（含译文），右下显示下一句；切换歌词时下一句提升到左上，右下继续显示再下一句\n• 支持自定义字号（16–48px，窗口自动增高适配）与主题颜色（跟随主题 / 8 个预设色 / 自定义取色）\n• 设置 → 播放设置 → 桌面歌词 中调整；窗口仍可拖动、边缘缩放并记忆位置\n• 包含 v3.4.2 修复：检查更新防缓存、桌面端歌词恢复\n• 移动端不受影响，Android 版本保持 3.4.0",
-  "published": "2026-12-23",
+  "notes": "v3.8.1 修复最小化到托盘与设置保存\n\n• 修复「关闭窗口时不退出软件，最小化到系统托盘」勾选后无效：勾选未真正保存也未通知主进程\n• 勾选状态正确持久化，重启后保持；关闭窗口时隐藏到系统托盘并同步收起桌面歌词，单击/双击托盘图标或再次启动软件即可恢复窗口\n• 托盘右键可退出应用；未勾选时关闭窗口仍直接退出\n• 安卓端同步版本号 3.8.1",
+  "published": "2026-12-24",
   "windows": {
-    "version": "3.5.0",
-    "url": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.5.0/XingheMusic-3.5.0-win-x64.exe",
-    "portableUrl": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.5.0/XingheMusic-3.5.0-win-x64-portable.zip",
-    "sha256": "c9142eb3ea38408494fac44043f4fb8ab8074d5fbc80b32a315c4ed3ad08cf3c"
+    "version": "3.8.1",
+    "url": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.8.1/XingheMusic-3.8.1-win-x64.exe",
+    "portableUrl": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.8.1/XingheMusic-3.8.1-win-x64-portable.zip",
+    "sha256": "0d4e3a780c020f1bff17e8d2dbbfade2cb533de1b65608ca2a55c916604e110a"
   },
   "android": {
-    "version": "3.4.0",
-    "url": "https://github.com/hfhzzdx/xinghe-music-android/releases/download/v3.4.0/XingheMusic-3.4.0-android-arm64.apk",
-    "sha256": "06955376bf2735374037c821268d6183f7357313fa89fd8ddabbf5588566bc27"
+    "version": "3.8.1",
+    "url": "https://github.com/hfhzzdx/xinghe-music-android/releases/download/v3.8.1/XingheMusic-3.8.1-android-arm64.apk",
+    "sha256": "92ca5fc69199d2bb84e6d28470d879656f9dad8fe0f836a3aa090c9c58a35d43"
   }
 }
