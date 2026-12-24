@@ -1,13 +1,13 @@
 {
-  "latest": "3.7.2",
+  "latest": "3.7.3",
   "minVersion": "3.3.0",
-  "notes": "v3.7.2 桌面歌词修复与优化\n\n• 修复歌词错配：优先匹配原版歌词（排除混音/Live/翻唱等版本），并过滤「词：/曲：/编曲/制作人」等非演唱信息行与首行「歌名 - 歌手」标题行，前奏阶段不再提前跑歌词\n• 修复开启桌面歌词后系统卡顿：移除背景模糊与大面积滤镜，暂停/空闲时停止动画循环，逐字刷新限至约 30 帧\n• 修复切歌不同步：点下一曲立即停止旧歌声音并显示「正在解析音源…」，新歌就绪后自动播放；连续 3 首解析失败后停止自动跳过，不再静默连跳 1 分钟\n• 修复长时间卡顿后歌词进度条丢失：切歌/换源期间保留续播进度，限制本地外推、宽度异常不裁剪，歌词窗异常退出自动恢复\n• 移动端不受影响，Android 版本保持 3.4.0",
-  "published": "2026-12-23",
+  "notes": "v3.7.3 关闭播放器与重启进度修复\n\n• 关闭播放器（主窗口）时同步关闭桌面歌词并退出应用；最小化到托盘时歌词随之收起，恢复播放器窗口时再显示\n• 点歌词窗 X 关闭会持久化「关闭桌面歌词」，即使主窗口已关闭，重启软件也不会再自动弹出\n• 重启软件恢复上次播放（暂停状态）时，桌面歌词直接显示正确进度：补充首帧布局后的重试测量与补发同步，不再出现整句全白\n• 歌词同步在暂停时也持续校准（内容未变化不产生通信）",
+  "published": "2026-12-24",
   "windows": {
-    "version": "3.7.2",
-    "url": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.7.2/XingheMusic-3.7.2-win-x64.exe",
-    "portableUrl": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.7.2/XingheMusic-3.7.2-win-x64-portable.zip",
-    "sha256": "26bef267e80bfa345bcd1adc21b9853b4517daef7cdb4d6aba7888c303b9c7c3"
+    "version": "3.7.3",
+    "url": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.7.3/XingheMusic-3.7.3-win-x64.exe",
+    "portableUrl": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.7.3/XingheMusic-3.7.3-win-x64-portable.zip",
+    "sha256": "91946c7e0cd166a5db78468a09b08e0de31ff6657e30c1b9cb9c9a41a738d2e3"
   },
   "android": {
     "version": "3.4.0",
