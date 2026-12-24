@@ -9,6 +9,7 @@ const fs = require('fs')
 const { spawn } = require('child_process')
 const net = require('net')
 let tray = null
+let trayTipShown = false
 
 let serverProc = null
 let serverPort = 0
@@ -135,6 +136,12 @@ async function createWindow() {
       if (lyricsWin && !lyricsWin.isDestroyed()) {
         try { lyricsWin.hide() } catch (er) {}
       }
+      if (!trayTipShown && tray && !tray.isDestroyed()) {
+        trayTipShown = true
+        try {
+          tray.displayBalloon({ title: '星河音乐', content: '已最小化到系统托盘，点击托盘图标可重新打开', iconType: 'info' })
+        } catch (er) {}
+      }
     }
   })
   // 从托盘重新显示播放器时，把随播放器收起的桌面歌词一并恢复
@@ -154,9 +161,16 @@ async function createWindow() {
 
 function loadMinToTray() {
   try {
-    const fs = require('fs')
     const p = path.join(app.getPath('userData'), 'pref.json')
-    if (fs.existsSync(p)) return !!JSON.parse(fs.readFileSync(p, 'utf8')).minToTray
+    if (fs.existsSync(p)) {
+      const d = JSON.parse(fs.readFileSync(p, 'utf8'))
+      if (d && Object.prototype.hasOwnProperty.call(d, 'minToTray')) return !!d.minToTray
+    }
+  } catch (e) {}
+  // 兜底：早期版本只在 store.json 里保存过该开关
+  try {
+    const s = readStore()
+    if (Object.prototype.hasOwnProperty.call(s, 'xinghe_minToTray')) return JSON.parse(s['xinghe_minToTray']) === true
   } catch (e) {}
   return false
 }
@@ -344,16 +358,22 @@ ipcMain.on('lyrics-disable', (e) => {
   }
 })
 
+function showMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  try { mainWindow.show(); mainWindow.focus() } catch (e) {}
+}
 function createTray() {
   try {
     const icon = path.join(__dirname, 'icon.png')
     tray = new Tray(require('fs').existsSync(icon) ? icon : process.execPath)
     tray.setToolTip('星河音乐')
     tray.setContextMenu(Menu.buildFromTemplate([
-      { label: '显示主窗口', click: () => mainWindow && mainWindow.show() },
+      { label: '显示主窗口', click: () => showMainWindow() },
       { label: '退出', click: () => { app.isQuitting = true; app.quit() } }
     ]))
-    tray.on('double-click', () => mainWindow && mainWindow.show())
+    // Windows 习惯：单击托盘图标即恢复窗口（双击也保留）
+    tray.on('click', () => showMainWindow())
+    tray.on('double-click', () => showMainWindow())
   } catch (e) { console.log('托盘创建失败（不影响主功能）', e.message) }
 }
 

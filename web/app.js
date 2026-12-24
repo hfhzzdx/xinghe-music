@@ -2,7 +2,7 @@
 const { createApp, ref, computed, onMounted, watch, nextTick } = Vue
 
 // 版本号（发布新版本时与 package.json / 服务端 / 内嵌引擎同步修改）
-const APP_VERSION = '3.8.0'
+const APP_VERSION = '3.8.1'
 // 合规模式：不内置任何音源（含第三方聚合脚本与内置直连源），仅允许用户自行导入合法音源
 const COMPLIANCE_MODE = true
 const UPDATE_MANIFEST_URL = 'https://raw.githubusercontent.com/hfhzzdx/xinghe-music/main/update.json'

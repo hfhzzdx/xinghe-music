@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#ffffff">
 <title>星河音乐 · Xinghe Music</title>
-<link rel="stylesheet" href="style.css?v=3.8.0">
+<link rel="stylesheet" href="style.css?v=3.8.1">
 </head>
 <body>
 <div id="app" v-cloak>
@@ -275,7 +275,7 @@
           <template v-if="curSetting==='basic'">
             <h3>基本设置</h3>
             <label class="chk"><input type="checkbox" v-model="showAnim" @change="saveAllCfg"> 显示动画效果</label>
-            <label class="chk"><input type="checkbox" v-model="minToTray" @change="notifyDesktop;saveAllCfg"> 关闭窗口时不退出软件，最小化到系统托盘</label>
+            <label class="chk"><input type="checkbox" v-model="minToTray" @change="saveAllCfg();notifyDesktop()"> 关闭窗口时不退出软件，最小化到系统托盘</label>
             <div class="set-subtitle">主题颜色</div>
             <div class="theme-swatches">
               <span v-for="t in themes" :key="t.key" class="swatch" :class="[t.key,{on:theme===t.key}]" :style="{background:t.color}" @click="setTheme(t.key)" :title="t.label"></span>
@@ -626,7 +626,7 @@
 </div>
 
 <script src="vendor/vue.global.prod.js"></script>
-<script src="embedded-api.js?v=3.8.0"></script>
-<script src="app.js?v=3.8.0"></script>
+<script src="embedded-api.js?v=3.8.1"></script>
+<script src="app.js?v=3.8.1"></script>
 </body>
 </html>
