@@ -1,17 +1,17 @@
 {
-  "latest": "3.7.3",
+  "latest": "3.8.0",
   "minVersion": "3.3.0",
-  "notes": "v3.7.3 关闭播放器与重启进度修复\n\n• 关闭播放器（主窗口）时同步关闭桌面歌词并退出应用；最小化到托盘时歌词随之收起，恢复播放器窗口时再显示\n• 点歌词窗 X 关闭会持久化「关闭桌面歌词」，即使主窗口已关闭，重启软件也不会再自动弹出\n• 重启软件恢复上次播放（暂停状态）时，桌面歌词直接显示正确进度：补充首帧布局后的重试测量与补发同步，不再出现整句全白\n• 歌词同步在暂停时也持续校准（内容未变化不产生通信）",
+  "notes": "v3.8.0 三平台音乐馆分类/搜索/排行榜与音频缓存\n\n• 音乐馆：QQ 音乐新增官方分类筛选（流派/场景/心情/年代/语种等，支持最热/最新排序）；汽水音乐新增发现页频道分类筛选（推荐/曲风/场景）\n• 搜索：聚合搜索与平台筛选新增汽水音乐（歌曲 + 歌单），同时修复 QQ 音乐歌曲搜索偶发无结果\n• 排行榜：新增 QQ 音乐（巅峰/地区/特色/全球共 30 个榜单）与汽水音乐（热歌/新歌/欧美/音乐人歌曲共 4 个官方榜单），支持按平台切换\n• 音频缓存（Windows）：听过的歌曲播放成功后自动缓存到本地，再次播放优先直接读取缓存，不再从头换源；缓存未命中才按音源顺序解析；缓存大小上限可自定义（128MB–8GB），超出自动淘汰最久未播放缓存，支持一键清空\n• 安卓端同步前 3 项功能（音乐馆分类筛选/汽水搜索/三平台排行榜），双端版本同步 3.8.0",
   "published": "2026-12-24",
   "windows": {
-    "version": "3.7.3",
-    "url": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.7.3/XingheMusic-3.7.3-win-x64.exe",
-    "portableUrl": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.7.3/XingheMusic-3.7.3-win-x64-portable.zip",
-    "sha256": "91946c7e0cd166a5db78468a09b08e0de31ff6657e30c1b9cb9c9a41a738d2e3"
+    "version": "3.8.0",
+    "url": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.8.0/XingheMusic-3.8.0-win-x64.exe",
+    "portableUrl": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.8.0/XingheMusic-3.8.0-win-x64-portable.zip",
+    "sha256": "3a67145b74fac59499ff3e9f0218806e6390fa36508c07ffa04a0d8c10120789"
   },
   "android": {
-    "version": "3.4.0",
-    "url": "https://github.com/hfhzzdx/xinghe-music-android/releases/download/v3.4.0/XingheMusic-3.4.0-android-arm64.apk",
-    "sha256": "06955376bf2735374037c821268d6183f7357313fa89fd8ddabbf5588566bc27"
+    "version": "3.8.0",
+    "url": "https://github.com/hfhzzdx/xinghe-music-android/releases/download/v3.8.0/XingheMusic-3.8.0-android-arm64.apk",
+    "sha256": "27818397661c3e0cd16ad5b87f0f04b4c29bfb6dd4f597805606163dbed29dc3"
   }
 }
