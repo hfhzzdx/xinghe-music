@@ -131,9 +131,25 @@ async function createWindow() {
     if (minToTray && !app.isQuitting) {
       e.preventDefault()
       mainWindow.hide()
+      // 关闭播放器（最小化到托盘）时同步收起桌面歌词，避免歌词窗孤零零留在桌面
+      if (lyricsWin && !lyricsWin.isDestroyed()) {
+        try { lyricsWin.hide() } catch (er) {}
+      }
     }
   })
-  mainWindow.on('closed', () => { mainWindow = null })
+  // 从托盘重新显示播放器时，把随播放器收起的桌面歌词一并恢复
+  mainWindow.on('show', () => {
+    if (lyricsWin && !lyricsWin.isDestroyed() && !lyricsWin.isVisible()) {
+      try { lyricsWin.showInactive() } catch (er) {}
+    }
+  })
+  mainWindow.on('closed', () => {
+    mainWindow = null
+    // 主窗口真正关闭（未最小化到托盘）时一并关闭桌面歌词并退出应用：
+    // 之前歌词窗作为独立窗口存活，导致关掉播放器后歌词还不退、window-all-closed 也不触发
+    closeLyricsWindow()
+    try { if (!app.isQuitting) app.quit() } catch (er) {}
+  })
 }
 
 function loadMinToTray() {
@@ -228,9 +244,15 @@ function openLyricsWindow() {
     if (lyricsWin && !lyricsWin.isDestroyed()) lyricsWin.showInactive()
     lastLyricsSize = lyricsPayload ? lyricsPayload.size : 0
     ensureLyricsHeight(lyricsPayload ? lyricsPayload.size : 26)
-    if (lyricsPayload && lyricsWin && !lyricsWin.isDestroyed()) {
-      try { lyricsWin.webContents.send('lyrics-data', lyricsPayload) } catch (e) {}
+    // 首帧渲染时窗口可能尚未完成布局（填充层宽度为 0）；显示后补发几次，确保暂停状态下也能正确画出进度条
+    const pushPayload = () => {
+      if (!lyricsWin || lyricsWin.isDestroyed() || !lyricsPayload) return
+      try { if (!lyricsWin.webContents.isLoading()) lyricsWin.webContents.send('lyrics-data', lyricsPayload) } catch (e) {}
     }
+    pushPayload()
+    setTimeout(pushPayload, 160)
+    setTimeout(pushPayload, 600)
+    setTimeout(pushPayload, 1600)
   })
   const persistPos = () => {
     clearTimeout(lyricsSaveTimer)
@@ -308,6 +330,14 @@ ipcMain.on('lyrics-command', (e, action) => {
 })
 ipcMain.on('lyrics-disable', (e) => {
   if (!lyricsWin || e.sender !== lyricsWin.webContents) return
+  // 用户主动点歌词窗 X 关闭：即使主窗口已关闭/不可用，也持久化关闭状态，避免重启软件后歌词又自动弹出
+  try {
+    const store = readStore()
+    if (store['xinghe_desktopLyricOn'] !== 'false') {
+      store['xinghe_desktopLyricOn'] = 'false'
+      writeStore(store)
+    }
+  } catch (er) {}
   closeLyricsWindow()
   if (mainWindow && !mainWindow.isDestroyed()) {
     try { mainWindow.webContents.send('lyrics-state', false) } catch (er) {}

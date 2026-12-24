@@ -2,7 +2,7 @@
 const { createApp, ref, computed, onMounted, watch, nextTick } = Vue
 
 // 版本号（发布新版本时与 package.json / 服务端 / 内嵌引擎同步修改）
-const APP_VERSION = '3.7.2'
+const APP_VERSION = '3.7.3'
 // 合规模式：不内置任何音源（含第三方聚合脚本与内置直连源），仅允许用户自行导入合法音源
 const COMPLIANCE_MODE = true
 const UPDATE_MANIFEST_URL = 'https://raw.githubusercontent.com/hfhzzdx/xinghe-music/main/update.json'
@@ -1607,7 +1607,8 @@ const app = createApp({
       if(tab.value==='hall') loadPlaylists()
       setInterval(checkServer,30000)
       // 桌面歌词逐字进度：播放中每 500ms 同步一次播放时间（歌词窗本地插值刷新逐字高亮）
-      setInterval(() => { if(desktopLyricOn.value && wantPlaying) syncDesktopLyric(false) }, 500)
+      // 桌面歌词：只要开关开着就每 500ms 同步（暂停时也保持校准，payload 未变化时 syncDesktopLyric 内部自动跳过，不发 IPC）
+      setInterval(() => { if(desktopLyricOn.value) syncDesktopLyric(false) }, 500)
       // 启动后延迟检查更新（不阻塞界面），之后每 6 小时检查一次
       setTimeout(() => { checkUpdate() }, 2500)
       setInterval(() => { checkUpdate() }, 6 * 3600 * 1000)

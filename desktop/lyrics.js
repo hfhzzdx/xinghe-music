@@ -29,6 +29,9 @@
   var rafId = 0
   var lastFrameAt = 0
   var MAX_FRAME_MS = 32
+  var measureRetryTimer = 0
+  var measureTries = 0
+  var kickId = 0
   // 系统卡顿/主应用长时间未校准时，本地外推最多 2 秒，防止进度跑飞
   var MAX_EXTRAPOLATE_MS = 2000
 
@@ -120,12 +123,44 @@
     return filled
   }
 
+  function clearMeasureRetry() {
+    if (measureRetryTimer) { clearTimeout(measureRetryTimer); measureRetryTimer = 0 }
+    measureTries = 0
+  }
+  // 窗口刚打开/恢复时填充层宽度可能尚未就绪（clientWidth=0）：短间隔重试测量，直到拿到有效宽度再写裁剪
+  // 否则默认裁剪 100% 会一直停在"全白无填充"（暂停状态又没有后续帧来纠正）
+  function retryMeasure() {
+    if (measureRetryTimer || measureTries >= 20) return
+    measureTries++
+    measureRetryTimer = setTimeout(function () {
+      measureRetryTimer = 0
+      if (!state.active) { measureTries = 0; return }
+      needMeasureW = true
+      lastFilled = -1
+      updateProgress(true)
+      if (needMeasureW && measureTries < 20) retryMeasure()
+      else if (!needMeasureW) measureTries = 0
+    }, 80)
+  }
+  // 渲染后下一帧强制校准一次（等布局完成），暂停/播放都生效
+  function kickLayout() {
+    if (kickId) return
+    kickId = requestAnimationFrame(function () {
+      kickId = 0
+      if (!state.active) return
+      needMeasureW = true
+      lastFilled = -1
+      updateProgress(true)
+      if (needMeasureW) retryMeasure()
+    })
+  }
+
   function setFillPx(filledPx, force) {
     if (!els.lineFill) return
     if (needMeasureW || layerW < 8) {
       var w = els.lineFill.clientWidth || (els.line && els.line.clientWidth) || 0
-      if (w >= 8) { layerW = w; needMeasureW = false }
-      else return // 宽度暂不可用（窗口最小化/系统卡顿中）：保持原裁剪，避免把整行文字裁掉导致进度条“消失”
+      if (w >= 8) { layerW = w; needMeasureW = false; measureTries = 0 }
+      else { retryMeasure(); return } // 宽度暂不可用（窗口首帧/最小化/系统卡顿中）：安排重试，避免整行文字被裁掉、进度条"消失"
     }
     var f = Math.max(0, Math.min(layerW, Number(filledPx) || 0))
     if (!force && lastFilled >= 0 && Math.abs(f - lastFilled) < 0.35) return
@@ -197,6 +232,7 @@
     }
     if (!d.active) {
       stopFrames()
+      clearMeasureRetry()
       setText(els.song, '星河音乐')
       setText(els.artist, '')
       setText(els.lineBase, '等待播放…')
@@ -239,6 +275,7 @@
       lastMeasureKey = ''
       needMeasureW = true
       lastFilled = -1
+      measureTries = 0
       if (!inactive) {
         if (els.lineBlock) {
           els.lineBlock.classList.remove('switch-tl', 'switch-br')
@@ -264,6 +301,7 @@
     lastNext = nextText
     setText(els.nextLine, nextText)
     updateProgress(true)
+    kickLayout()
     if (state.active && state.playing) {
       lastFrameAt = 0
       schedule()
