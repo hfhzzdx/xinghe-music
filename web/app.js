@@ -2,7 +2,7 @@
 const { createApp, ref, computed, onMounted, watch, nextTick } = Vue
 
 // 版本号（发布新版本时与 package.json / 服务端 / 内嵌引擎同步修改）
-const APP_VERSION = '3.7.3'
+const APP_VERSION = '3.8.0'
 // 合规模式：不内置任何音源（含第三方聚合脚本与内置直连源），仅允许用户自行导入合法音源
 const COMPLIANCE_MODE = true
 const UPDATE_MANIFEST_URL = 'https://raw.githubusercontent.com/hfhzzdx/xinghe-music/main/update.json'
@@ -99,7 +99,8 @@ const app = createApp({
     const searchPlatforms = [
       { key: 'all', label: '聚合大全' },
       { key: 'wy', label: '网易云音乐' },
-      { key: 'qq', label: 'QQ音乐' }
+      { key: 'qq', label: 'QQ音乐' },
+      { key: 'qishui', label: '汽水音乐' }
     ]
     const displaySearchSongs = computed(() => searchPlatform.value === 'all' ? searchResults.value : searchResults.value.filter(s => (s.platform || 'wy') === searchPlatform.value))
     const displaySearchPlaylists = computed(() => searchPlatform.value === 'all' ? searchPlaylists.value : searchPlaylists.value.filter(s => (s.platform || 'wy') === searchPlatform.value))
@@ -128,8 +129,24 @@ const app = createApp({
     ]
     const hallPlaylists = ref([]); const showCats = ref(false); const hallLoading = ref(false)
     const categories = ref({})
+    // 音频缓存（听过的歌曲优先读取本地缓存；安卓内嵌引擎暂不支持）
+    const cacheEnabled = ref(loadLS('cacheEnabled', true))
+    const cacheMaxMB = ref(loadLS('cacheMaxMB', 1024))
+    const cacheStats = ref({ usedBytes: 0, files: 0, maxMB: cacheMaxMB.value, enabled: cacheEnabled.value })
+    const cacheUsedText = computed(()=>{
+      const b = Number(cacheStats.value.usedBytes) || 0
+      if(b >= 1073741824) return (b/1073741824).toFixed(2)+' GB'
+      return (b/1048576).toFixed(1)+' MB'
+    })
     // 排行榜
     const ranks = ref([]); const curRank = ref(null); const rankSongs = ref([])
+    const rankPlatform = ref(loadLS('rankPlatform', 'wy'))
+    const rankPlatforms = [
+      { key: 'wy', label: '网易云音乐' },
+      { key: 'qq', label: 'QQ音乐' },
+      { key: 'qishui', label: '汽水音乐' }
+    ]
+    const rankGroups = ref([])
     // 收藏
     const favView = ref('fav')
     const favorites = ref(loadLS('favorites', []))
@@ -435,7 +452,7 @@ const app = createApp({
       if(t==='rank' && !ranks.value.length) loadRanks()
       if(t==='download') refreshDownloadDir()
     }
-    function pickCat(c){hallCat.value=c;showCats=false;loadPlaylists()}
+    function pickCat(c){hallCat.value=c;showCats.value=false;loadPlaylists()}
 
     // ---------- 搜索（输入即自动搜索，清空即回到初始状态） ----------
     let searchSeq = 0, searchTimer = null
@@ -526,7 +543,7 @@ const app = createApp({
     function switchHallPlatform(p){
       if(hallPlatform.value===p) return
       hallPlatform.value=p; saveLS('hallPlatform',p)
-      if(p!=='wy'){ showCats.value=false; hallCat.value='全部' }
+      showCats.value=false; hallCat.value='全部'; categories.value={}
       hallPlaylists.value=[]
       loadPlaylists()
     }
@@ -540,9 +557,10 @@ const app = createApp({
         else { hallPlaylists.value=[]; showToast(d.message||'加载歌单失败') }
       }catch(e){ if(pf===hallPlatform.value){ hallPlaylists.value=[]; showToast('加载歌单失败') } }
       finally{if(pf===hallPlatform.value)hallLoading.value=false}
-      if(pf==='wy'){
-        try{const c=await api('/api/categories');if(c.code===0)categories.value=c.data}catch(e){}
-      }
+      try{
+        const c=await api('/api/categories',{platform:pf})
+        if(c.code===0 && pf===hallPlatform.value) categories.value=c.data||{}
+      }catch(e){}
     }
     function openPlaylist(pl){
       api('/api/playlist',{id:pl.id,platform:pl.platform||'wy'}).then(d=>{
@@ -551,16 +569,33 @@ const app = createApp({
       }).catch(()=>showToast('连接服务失败'))
     }
 
-    // ---------- 排行榜 ----------
+    // ---------- 排行榜（网易云 / QQ 音乐 / 汽水音乐） ----------
+    function switchRankPlatform(p){
+      if(rankPlatform.value===p) return
+      rankPlatform.value=p; saveLS('rankPlatform',p)
+      ranks.value=[]; rankGroups.value=[]; curRank.value=null; rankSongs.value=[]
+      loadRanks()
+    }
     async function loadRanks(){
+      const pf = rankPlatform.value
       try{
-        const d=await api('/api/toplist');if(d.code===0)ranks.value=d.data.list
-        if(ranks.value.length) openRank(ranks.value[0])
-      }catch(e){showToast('加载榜单失败')}
+        const d=await api('/api/toplist',{platform:pf})
+        if(pf!==rankPlatform.value) return
+        if(d.code===0){
+          const list = (d.data && d.data.list) || []
+          ranks.value=list
+          rankGroups.value=(d.data && Array.isArray(d.data.groups) && d.data.groups.length) ? d.data.groups : (list.length ? [{ name:'', list }] : [])
+          if(ranks.value.length) openRank(ranks.value[0])
+        } else { ranks.value=[]; rankGroups.value=[]; showToast(d.message||'加载榜单失败') }
+      }catch(e){ if(pf===rankPlatform.value) showToast('加载榜单失败') }
     }
     function openRank(r){
+      if(!r) return
       curRank.value=r;rankSongs.value=[]
-      api('/api/playlist',{id:r.id,platform:'wy'}).then(d=>{if(d.code===0)rankSongs.value=d.data.songs}).catch(()=>{})
+      const pf = rankPlatform.value || r.platform || 'wy'
+      api('/api/rank',{id:r.id,platform:pf}).then(d=>{
+        if(d.code===0 && curRank.value===r) rankSongs.value=d.data.songs||[]
+      }).catch(()=>{})
     }
 
     // ---------- 收藏 ----------
@@ -756,11 +791,55 @@ const app = createApp({
       }}catch(e){}
     }
 
+    // ---------- 音频缓存（桌面端/自建服务；缓存命中直接本地播放，未命中再走音源解析） ----------
+    function songCacheKey(s){
+      if(!s || !s.name) return ''
+      return [s.platform||'wy', s.id||'', s.name||'', s.artists||'', quality.value||'flac'].join('|')
+    }
+    async function refreshCacheStats(){
+      if(isEmbedded) return
+      try{
+        const d = await api('/api/cache/stats')
+        if(d.code===0 && d.data){
+          cacheStats.value = d.data
+          if(typeof d.data.enabled === 'boolean' && d.data.enabled !== cacheEnabled.value) cacheEnabled.value = d.data.enabled
+          if(d.data.maxMB && d.data.maxMB !== cacheMaxMB.value) cacheMaxMB.value = d.data.maxMB
+        }
+      }catch(e){}
+    }
+    async function applyCacheConfig(){
+      cacheEnabled.value = !!cacheEnabled.value
+      const n = Math.min(20480, Math.max(64, Math.round(Number(cacheMaxMB.value)||1024)))
+      if(n !== cacheMaxMB.value) cacheMaxMB.value = n
+      saveLS('cacheEnabled', cacheEnabled.value); saveLS('cacheMaxMB', n)
+      if(isEmbedded) return
+      try{
+        const d = await apiPost('/api/cache/config',{ enabled: cacheEnabled.value, maxMB: n })
+        if(d.code===0 && d.data){ cacheStats.value = d.data; showToast('缓存设置已保存') }
+      }catch(e){ showToast('缓存设置保存失败') }
+    }
+    async function clearAudioCache(){
+      if(isEmbedded) return
+      try{
+        const d = await apiPost('/api/cache/clear',{})
+        if(d.code===0 && d.data){ cacheStats.value = d.data; showToast('音频缓存已清空') }
+      }catch(e){ showToast('清空缓存失败') }
+    }
+    function maybeCacheAudio(s, data){
+      if(isEmbedded || !cacheEnabled.value || !s || !data || !data.url) return
+      if(/\/api\/cache\/audio\?/.test(data.url)) return
+      const key = songCacheKey(s)
+      if(!key) return
+      apiPost('/api/cache/save',{ key, url:data.url, quality:quality.value, source:data.source||'', name:s.name||'', artists:s.artists||'', platform:s.platform||'wy', id:s.id||'' })
+        .then(()=>setTimeout(refreshCacheStats, 1200)).catch(()=>{})
+    }
+
     // ---------- 播放（轮询全部已启用音源，全部无结果才下一首；断线/缓冲自动换源续播） ----------
     const STALL_MS = 8000
     const buffering = ref(false); const bufferingText = ref('')
     let playGen = 0, wantPlaying = false, retryTimer = null
     let loadingMedia = false
+    let playingFromCache = false
     let currentSourceName = ''
     let lastPos = 0, lastProgressAt = 0
     let pendingSwitchPos = 0
@@ -857,7 +936,7 @@ const app = createApp({
       showToast((err && err.message) ? ('播放失败：' + err.message) : '播放失败')
       try{ audio.pause() }catch(e){}
       try{ audio.removeAttribute('src'); audio.load() }catch(e){}
-      srcOrder = []; srcIdx = 0; currentSourceName = ''
+      srcOrder = []; srcIdx = 0; currentSourceName = ''; playingFromCache = false
       // 临时播放失败 → 回到原来的播放列表继续
       if(tempActive){
         if(tempReturn){
@@ -887,9 +966,16 @@ const app = createApp({
       if(!wantPlaying || !s || current.value !== s) return
       if(retryTimer || loadingMedia) return
       // 当前音源失败/卡顿 → 轮询下一个已启用音源；全部音源都失败才放弃本曲（自动下一首）
-      if(srcIdx < 0) srcIdx = 0
-      srcIdx++
-      currentSourceName = ''
+      if(playingFromCache){
+        // 本地缓存播放中途异常 → 从头按音源顺序解析
+        playingFromCache = false
+        srcIdx = 0
+        currentSourceName = ''
+      } else {
+        if(srcIdx < 0) srcIdx = 0
+        srcIdx++
+        currentSourceName = ''
+      }
       if(srcIdx >= srcOrder.length){
         giveUpPlayback(s, err || new Error('所有已启用音源均无法播放该歌曲'))
         return
@@ -903,6 +989,7 @@ const app = createApp({
       opts = opts || {}
       const gen = ++playGen
       clearRetryTimer()
+      playingFromCache = false
       wantPlaying = true
       lastProgressAt = Date.now()
       const resumeAt = opts.resumeAt != null ? opts.resumeAt : 0
@@ -917,19 +1004,104 @@ const app = createApp({
       seekVal.value = Math.floor(resumeAt)
       if(!opts.silent){ resolvedQuality.value = '正在解析音源…'; setBuffering(false) }
       if(!srcOrder.length) resetSourcePlan()
-      if(COMPLIANCE_MODE && !srcOrder.length){
-        loadingMedia = false
-        wantPlaying = false; playing.value = false
-        resolvedQuality.value = '未配置音源'
-        setBuffering(false)
-        publishMedia(true)
-        savePlayState()
-        showToast('未启用任何音源，请先在「音源管理」导入并启用合法音源')
-        return
-      }
       publishMedia(true)
       let lastErr = ''
+      // 尝试用某个 URL 起播并做试听片段校验；返回 'ok' | 'blocked' | 'fail' | 'abort'
+      const tryPlayUrl = async (url, cacheMode) => {
+        audio.src = url
+        audio.volume = muted.value ? 0 : volume.value
+        if(resumeAt > 0.4){
+          const seekTo = resumeAt
+          const onMeta = () => {
+            if(gen !== playGen) return
+            try{ if(!isFinite(audio.duration) || seekTo < audio.duration - 0.5) audio.currentTime = seekTo }catch(e){}
+          }
+          audio.addEventListener('loadedmetadata', onMeta, { once:true })
+        }
+        try{
+          await audio.play()
+        }catch(err){
+          if(gen !== playGen) return 'abort'
+          if(err && err.name === 'NotAllowedError'){
+            wantPlaying = false; playing.value = false; setBuffering(false)
+            resolvedQuality.value = '点击播放'
+            return 'blocked'
+          }
+          lastErr = (err && err.message) || '音频加载失败'
+          return 'fail'
+        }
+        if(gen !== playGen) return 'abort'
+        // 试听片段识别：原曲时长正常（≥80 秒或未知）但实际音频不足 60 秒 → 判定为试听片段，换下一个音源
+        const expectDur = Number(s.duration) || 0
+        let gotDur = audio.duration
+        if(!isFinite(gotDur) || gotDur <= 0){
+          gotDur = await new Promise((resolve) => {
+            let done = false
+            const finish = (v) => {
+              if(done) return
+              done = true
+              clearTimeout(tm)
+              try{ audio.removeEventListener('loadedmetadata', onM); audio.removeEventListener('durationchange', onM) }catch(e){}
+              resolve(v)
+            }
+            const onM = () => { if(isFinite(audio.duration) && audio.duration > 0) finish(audio.duration) }
+            const tm = setTimeout(() => finish(audio.duration), 2500)
+            audio.addEventListener('loadedmetadata', onM)
+            audio.addEventListener('durationchange', onM)
+          })
+        }
+        if(gen !== playGen) return 'abort'
+        if(isFinite(gotDur) && gotDur > 0 && gotDur < 60 && (!expectDur || expectDur >= 80)){
+          try{ audio.pause() }catch(e){}
+          try{ audio.removeAttribute('src'); audio.load() }catch(e){}
+          lastErr = cacheMode ? '缓存音频不完整' : ('音源仅返回试听片段（' + Math.round(gotDur) + ' 秒）')
+          return 'fail'
+        }
+        playing.value = true
+        autoSkipCount = 0
+        lastPos = audio.currentTime || resumeAt
+        lastProgressAt = Date.now()
+        setBuffering(false)
+        savePlayState()
+        return 'ok'
+      }
       try{
+        // ① 先查本地缓存：听过的歌曲直接读取缓存播放，不再从头换源
+        if(!isEmbedded && cacheEnabled.value){
+          const cacheKey = songCacheKey(s)
+          if(cacheKey){
+            let hit = null
+            try{
+              const cr = await api('/api/cache/lookup', { key: cacheKey })
+              if(gen !== playGen) return
+              if(cr && cr.code === 0 && cr.data && cr.data.hit && cr.data.url) hit = cr.data
+            }catch(e){}
+            if(hit){
+              currentSourceName = '本地缓存'
+              resolvedQuality.value = ((hit.quality || quality.value || '').toUpperCase()) + ' · 本地缓存'
+              const r = await tryPlayUrl(hit.url, true)
+              if(r === 'ok'){ playingFromCache = true; return }
+              if(r === 'blocked' || r === 'abort') return
+              // 缓存不可用（文件损坏/不完整）→ 停掉并继续走正常音源解析
+              try{ audio.pause() }catch(e){}
+              try{ audio.removeAttribute('src'); audio.load() }catch(e){}
+              playing.value = false
+              currentSourceName = ''
+              resolvedQuality.value = '正在解析音源…'
+            }
+          }
+        }
+        if(COMPLIANCE_MODE && !srcOrder.length){
+          loadingMedia = false
+          wantPlaying = false; playing.value = false
+          resolvedQuality.value = '未配置音源'
+          setBuffering(false)
+          publishMedia(true)
+          savePlayState()
+          showToast('未启用任何音源，请先在「音源管理」导入并启用合法音源')
+          return
+        }
+        // ② 缓存未命中 → 按启用的音源顺序逐个解析并尝试播放
         while(srcIdx < srcOrder.length){
           const cur = srcOrder[srcIdx]
           if(srcOrder.length > 1) setBuffering(true, '正在尝试音源（' + (srcIdx + 1) + '/' + srcOrder.length + '）：' + cur.name + '…')
@@ -946,63 +1118,10 @@ const app = createApp({
           currentSourceName = d.data.source || cur.name
           resolvedQuality.value = (d.data.quality||'').toUpperCase() + ' · ' + (d.data.source||'')
           serverOk.value = true
-          audio.src = d.data.url
-          audio.volume = muted.value ? 0 : volume.value
-          if(resumeAt > 0.4){
-            const seekTo = resumeAt
-            const onMeta = () => {
-              if(gen !== playGen) return
-              try{ if(!isFinite(audio.duration) || seekTo < audio.duration - 0.5) audio.currentTime = seekTo }catch(e){}
-            }
-            audio.addEventListener('loadedmetadata', onMeta, { once:true })
-          }
-          try{
-            await audio.play()
-          }catch(err){
-            if(gen !== playGen) return
-            if(err && err.name === 'NotAllowedError'){
-              wantPlaying = false; playing.value = false; setBuffering(false)
-              resolvedQuality.value = '点击播放'
-              return
-            }
-            lastErr = (err && err.message) || '音频加载失败'
-            srcIdx++; continue
-          }
-          if(gen !== playGen) return
-          // 试听片段识别：原曲时长正常（≥80 秒或未知）但实际音频不足 60 秒 → 判定为试听片段，换下一个音源
-          const expectDur = Number(s.duration) || 0
-          let gotDur = audio.duration
-          if(!isFinite(gotDur) || gotDur <= 0){
-            gotDur = await new Promise((resolve) => {
-              let done = false
-              const finish = (v) => {
-                if(done) return
-                done = true
-                clearTimeout(tm)
-                try{ audio.removeEventListener('loadedmetadata', onM); audio.removeEventListener('durationchange', onM) }catch(e){}
-                resolve(v)
-              }
-              const onM = () => { if(isFinite(audio.duration) && audio.duration > 0) finish(audio.duration) }
-              const tm = setTimeout(() => finish(audio.duration), 2500)
-              audio.addEventListener('loadedmetadata', onM)
-              audio.addEventListener('durationchange', onM)
-            })
-          }
-          if(gen !== playGen) return
-          if(isFinite(gotDur) && gotDur > 0 && gotDur < 60 && (!expectDur || expectDur >= 80)){
-            try{ audio.pause() }catch(e){}
-            try{ audio.removeAttribute('src'); audio.load() }catch(e){}
-            lastErr = '音源仅返回试听片段（' + Math.round(gotDur) + ' 秒）'
-            srcIdx++
-            continue
-          }
-          playing.value = true
-          autoSkipCount = 0
-          lastPos = audio.currentTime || resumeAt
-          lastProgressAt = Date.now()
-          setBuffering(false)
-          savePlayState()
-          return
+          const r = await tryPlayUrl(d.data.url, false)
+          if(r === 'ok'){ playingFromCache = false; maybeCacheAudio(s, d.data); return }
+          if(r === 'blocked' || r === 'abort') return
+          srcIdx++; continue
         }
       } finally {
         if(gen === playGen) loadingMedia = false
@@ -1601,7 +1720,7 @@ const app = createApp({
       const saved=loadLS('server','')
       if(saved)serverUrl.value=saved
       applyTheme();checkServer()
-      refreshDownloadDir();syncSources()
+      refreshDownloadDir();syncSources();refreshCacheStats()
       // 恢复上次「正在播放」状态（列表、当前歌曲、播放位置、播放模式），默认暂停不自动出声
       if(restorePlayState()) showToast('已恢复上次播放，点击播放继续')
       if(tab.value==='hall') loadPlaylists()
@@ -1653,7 +1772,8 @@ const app = createApp({
       searchPlatform, searchPlatforms, displaySearchSongs, displaySearchPlaylists,
       shareUrl, importMsg, importErr, importing, showImportModal, toast, platformLabel,
       hallSort, hallCat, hallPlatform, hallPlatforms, switchHallPlatform, hallPlaylists, showCats, hallLoading, categories, pickCat,
-      ranks, curRank, rankSongs, favView, favorites, savedPlaylists,
+      ranks, curRank, rankSongs, rankPlatform, rankPlatforms, switchRankPlatform, rankGroups, favView, favorites, savedPlaylists,
+      cacheEnabled, cacheMaxMB, cacheStats, cacheUsedText, applyCacheConfig, clearAudioCache, refreshCacheStats,
       hisView, historySongs, historyPlaylists, clearHistory, removeHistoryPl, fmtDate,
       downloads, dlFilter, filteredDownloads, downloadDir, androidDlName, refreshDownloadDir, chooseDownloadDir, resetDownloadDir, openDownloadDir, retryDownload, downloadAll,
       settingGroups, curSetting, builtinSources, onBuiltinSourceChange, themes, theme, curThemeLabel, showAnim, minToTray, quality, dlQuality, desktopLyricOn, desktopLyricSize, desktopLyricColor, lyricColorPresets, desktopLyricOpacity,

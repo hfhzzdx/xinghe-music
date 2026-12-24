@@ -516,3 +516,15 @@ img{-webkit-user-drag:none}
 .lyric-swatch.follow.on{color:var(--green-d);border-color:var(--green);background:var(--green-l);font-weight:600;box-shadow:none}
 .lyric-swatch.custom{background:conic-gradient(#f87171,#facc15,#3ec98a,#22d3ee,#a78bfa,#f472b6,#f87171);overflow:hidden}
 .lyric-swatch.custom input{position:absolute;inset:-4px;width:30px;height:30px;opacity:0;cursor:pointer;padding:0;border:0}
+
+/* 排行榜平台切换与分组 */
+.rank-platforms{display:flex;gap:8px;border-bottom:none;margin-bottom:12px;flex-wrap:wrap}
+.rank-platforms span{padding:5px 14px;border:1px solid var(--line);border-radius:16px;font-size:12px;color:var(--muted);background:var(--bg-soft);transition:.15s}
+.rank-platforms span::after{display:none}
+.rank-platforms span.on{background:var(--green-l);color:var(--green-d);border-color:var(--green);font-weight:600}
+.rank-page-wrap{display:block}
+.rank-group-title{font-size:12px;color:var(--muted);padding:10px 12px 4px;font-weight:600;letter-spacing:.5px}
+.rank-list .rank-group-title:first-child{padding-top:2px}
+@media(max-width:820px){
+  .rank-group-title{width:100%;padding:8px 4px 2px}
+}
