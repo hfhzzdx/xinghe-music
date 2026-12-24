@@ -33,6 +33,9 @@
       <div class="side-item" :class="{active:tab==='download'}" @click="go('download')" title="下载管理">
         <span class="si-ico">⇩</span><span class="si-label">下载</span>
       </div>
+      <div class="side-item" :class="{active:tab==='local'}" @click="go('local')" title="本地音乐（扫描本机文件，离线播放）">
+        <span class="si-ico">▣</span><span class="si-label">本地</span>
+      </div>
     </nav>
     <div class="side-bottom">
       <div class="side-item" :class="{active:tab==='setting'}" @click="go('setting')" title="设置">
@@ -259,6 +262,33 @@
         <div class="center-hint" v-if="!filteredDownloads.length">
           <div class="hint-emoji small">列表竟然是空的…</div>
           <p class="hint-sub">在歌曲列表点 ⇩ 下载歌曲</p>
+        </div>
+      </section>
+
+      <!-- ---------- 本地音乐（扫描终端本地文件，离线播放） ---------- -->
+      <section v-if="tab==='local'" class="page">
+        <div class="local-bar">
+          <button class="btn-green" @click="pickLocalDir" :disabled="localScanning">{{ localPickerSupported ? '选择音乐文件夹' : '导入音乐文件夹' }}</button>
+          <button class="btn-outline" @click="rescanLocal" :disabled="localScanning">重新扫描</button>
+          <button class="btn-outline" @click="localFileInput && localFileInput.click()" :disabled="localScanning">导入文件</button>
+          <button class="mini-btn danger" v-if="localSongs.length" @click="clearLocalLibrary">清空本地库</button>
+          <input type="file" ref="localDirInput" webkitdirectory multiple style="display:none" @change="onLocalFilesChosen">
+          <input type="file" ref="localFileInput" multiple accept="audio/*,.flac,.ape,.wma,.mka" style="display:none" @change="onLocalFilesChosen">
+        </div>
+        <div class="set-hint local-hint">
+          扫描这台设备（电脑 / 手机 / 平板）本地的音乐文件，断网也能播，不经过音源解析。同文件夹同名 .lrc 歌词会自动匹配。
+          <span v-if="localPickerSupported">选择文件夹后会记住目录，下次打开自动重新扫描。</span>
+          <span v-else>当前浏览器不支持记住文件夹，重新打开后需再次导入。</span>
+        </div>
+        <div class="local-msg" v-if="localScanMsg">{{ localScanMsg }}</div>
+        <div class="search-wrap local-search" v-if="localSongs.length">
+          <input v-model="localKeyword" class="search-input" placeholder="在本地歌曲中搜索歌名 / 歌手 / 文件夹…" type="search">
+        </div>
+        <SongTable v-if="displayLocalSongs.length" :songs="displayLocalSongs" :current="current" :favorites="favorites" :touch="isTouch"
+          @play="playSong" @fav="toggleFav" @download="downloadSong"/>
+        <div class="center-hint" v-if="!localSongs.length && !localScanning">
+          <div class="hint-emoji small">本地库是空的…</div>
+          <p class="hint-sub">点「选择音乐文件夹」，选中存放音乐的文件夹即可递归扫描子文件夹</p>
         </div>
       </section>
 
@@ -627,6 +657,7 @@
 
 <script src="vendor/vue.global.prod.js"></script>
 <script src="embedded-api.js?v=3.8.1"></script>
+<script src="local-library.js?v=3.8.1"></script>
 <script src="app.js?v=3.8.1"></script>
 </body>
 </html>

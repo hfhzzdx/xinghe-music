@@ -528,3 +528,9 @@ img{-webkit-user-drag:none}
 @media(max-width:820px){
   .rank-group-title{width:100%;padding:8px 4px 2px}
 }
+
+/* 本地音乐库 */
+.local-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+.local-hint{margin-bottom:8px}
+.local-msg{font-size:13px;color:var(--muted);margin-bottom:10px}
+.local-search{margin-bottom:12px;max-width:520px}
