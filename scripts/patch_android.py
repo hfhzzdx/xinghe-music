@@ -2,7 +2,8 @@
 """构建前补丁：为 Capacitor 生成的安卓工程注入
 1) arm64-v8a splits
 2) 明文网络 + 旧版 Android 存储权限
-3) 原生下载插件 XingheDownloadPlugin（目录选择 + 保存到本地）
+3) 原生插件：XingheDownloadPlugin（下载保存）、XingheMediaPlugin（媒体会话）、
+   XingheLocalPlugin（本地音乐文件夹选择/递归扫描/回环流式播放）
 4) Release 签名配置（keystore 由 CI 从 GitHub Secrets 还原）
 
 在 android/ 目录下运行：python ../scripts/patch_android.py
@@ -113,6 +114,8 @@ extra_perms = [
     'android.permission.FOREGROUND_SERVICE',
     'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK',
     'android.permission.POST_NOTIFICATIONS',
+    'android.permission.RECORD_AUDIO',  # 听歌识曲麦克风采集
+    'android.permission.MODIFY_AUDIO_SETTINGS',  # Capacitor WebView 请求音频采集时同时校验该权限
 ]
 perm_lines = ''
 for pn in extra_perms:
@@ -150,7 +153,7 @@ if not main_activities:
     print('警告: 未找到 MainActivity.java，跳过插件注入')
 else:
     java_dir = os.path.dirname(main_activities[0])
-    for cls in ('XingheDownloadPlugin', 'XingheMediaPlugin', 'XinghePlayService'):
+    for cls in ('XingheDownloadPlugin', 'XingheMediaPlugin', 'XinghePlayService', 'XingheLocalPlugin'):
         p_src = os.path.join(plugins_dir, cls + '.java')
         if os.path.exists(p_src):
             shutil.copyfile(p_src, os.path.join(java_dir, cls + '.java'))
@@ -160,7 +163,7 @@ else:
 
     ma = main_activities[0]
     src = open(ma, encoding='utf-8').read()
-    missing = [c for c in ('XingheDownloadPlugin', 'XingheMediaPlugin') if c not in src]
+    missing = [c for c in ('XingheDownloadPlugin', 'XingheMediaPlugin', 'XingheLocalPlugin') if c not in src]
     if missing:
         reg = ''.join('        registerPlugin(%s.class);\n' % c for c in missing)
         if 'super.onCreate(savedInstanceState);' in src:
@@ -181,5 +184,23 @@ else:
         print('已在 MainActivity 注册插件:', ', '.join(missing))
     else:
         print('原生插件均已注册，跳过')
+
+    # 关闭 WebView 的 HTTP 缓存：覆盖安装新 APK 后立即加载新版前端资源，避免仍显示旧版本界面
+    src = open(ma, encoding='utf-8').read()
+    if 'LOAD_NO_CACHE' not in src:
+        no_cache = (
+            '        try {\n'
+            '            if (getBridge() != null && getBridge().getWebView() != null) {\n'
+            '                getBridge().getWebView().getSettings().setCacheMode(android.webkit.WebSettings.LOAD_NO_CACHE);\n'
+            '            }\n'
+            '        } catch (Exception e) {}\n'
+        )
+        if 'super.onCreate(savedInstanceState);' in src:
+            src = src.replace('super.onCreate(savedInstanceState);\n',
+                              'super.onCreate(savedInstanceState);\n' + no_cache, 1)
+            open(ma, 'w', encoding='utf-8').write(src)
+            print('已关闭 WebView 缓存（升级后立即生效新版界面）')
+        else:
+            print('警告: 未找到 super.onCreate，跳过 WebView 缓存设置')
 
 print('patch_android 完成')

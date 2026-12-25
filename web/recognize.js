@@ -57,7 +57,10 @@
         audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
       })
     } catch (e) {
-      throw new Error('未获得麦克风权限：' + ((e && e.message) || '请在系统设置中允许录音'))
+      var ename = (e && e.name) || ''
+      var emsg = (e && e.message) || ''
+      if (/NotAllowed|Permission/i.test(ename + ' ' + emsg)) emsg = '请到系统设置中开启本应用的「麦克风」权限后重试，或改用「从音频文件识别」'
+      throw new Error('未获得麦克风权限：' + (emsg || '请在系统设置中允许录音'))
     }
     var AC = global.AudioContext || global.webkitAudioContext
     var ctx = new AC()

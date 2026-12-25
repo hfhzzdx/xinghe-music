@@ -5,7 +5,8 @@
  * - 安卓 App（Capacitor）：由原生插件 XingheLocal 通过 SAF 选择音乐文件夹 / 多选导入音频与 .lrc，
  *   原生递归扫描并持久化目录授权，下次打开自动重扫；音频经本机回环 HTTP 流式播放（支持拖动）。
  * - 不支持的终端（iOS Safari 等）：用文件选择器导入文件夹/文件，本次打开期间可播放。
- * 同目录同名 .lrc 歌词文件会被自动匹配（支持 UTF-8 / GBK 歌词文件）。
+ * 同目录同名 .lrc 歌词文件会被自动匹配（支持 UTF-8 / GBK 歌词文件）；
+ * 兼容旧版安卓下载被系统改名为同名 .txt 的 LRC 歌词（仅内容含时间轴时生效，.lrc 优先）。
  */
 (function (global) {
   'use strict'
@@ -21,6 +22,8 @@
   }
   function isAudioFile(name) { return AUDIO_EXTS.indexOf(extOf(name)) >= 0 }
   function isLyricFile(name) { return extOf(name) === 'lrc' }
+  // 旧版安卓下载把歌词存成了同名 .txt；只有内容像 LRC（含 [mm:ss 时间轴）才算歌词
+  function isTxtLyricFile(name) { return extOf(name) === 'txt' }
   function baseName(name) { return String(name || '').replace(/\.[^.]+$/, '') }
 
   // 文件名解析：「歌手 - 歌名」「01. 歌手 - 歌名」「01 - 歌名」等常见命名
@@ -74,7 +77,8 @@
   async function scanDirectoryHandle(dirHandle, onProgress) {
     var songs = []
     var files = new Map()
-    var lyrics = new Map() // 目录+主文件名 -> 歌词句柄
+    var lyrics = new Map() // 目录+主文件名 -> .lrc 歌词句柄
+    var txtLyrics = new Map() // 目录+主文件名 -> 同名 .txt 歌词句柄（兼容旧版被改名的歌词）
     var scanned = 0
 
     async function walk(handle, prefix) {
@@ -94,13 +98,16 @@
             files.set(rel, { handle: entry, lyricHandle: null })
           } else if (isLyricFile(entry.name)) {
             lyrics.set(rel.replace(/\.[^.]+$/, ''), entry)
+          } else if (isTxtLyricFile(entry.name)) {
+            txtLyrics.set(rel.replace(/\.[^.]+$/, ''), entry)
           }
         }
       }
     }
     await walk(dirHandle, '')
     files.forEach(function (rec, rel) {
-      var lh = lyrics.get(rel.replace(/\.[^.]+$/, ''))
+      var key = rel.replace(/\.[^.]+$/, '')
+      var lh = lyrics.get(key) || txtLyrics.get(key)
       if (lh) rec.lyricHandle = lh
     })
     return { songs: sortSongs(songs), files: files, scanned: scanned }
@@ -112,17 +119,21 @@
     var songs = []
     var files = new Map()
     var lyrics = new Map()
+    var txtLyrics = new Map()
     var list = Array.prototype.slice.call(fileList || [])
     list.forEach(function (f) {
       var rel = f.webkitRelativePath || f.name
       if (isLyricFile(f.name)) lyrics.set(rel.replace(/\.[^.]+$/, ''), f)
+      else if (isTxtLyricFile(f.name)) txtLyrics.set(rel.replace(/\.[^.]+$/, ''), f)
     })
     list.forEach(function (f) {
       if (!isAudioFile(f.name)) return
-      var rel = f.webkitRelativePath || f.name
+      var srcRel = f.webkitRelativePath || f.name
+      var rel = srcRel
       if (files.has(rel)) rel = rel + ' (' + files.size + ')' // 同名文件去重，避免互相覆盖
+      var key = srcRel.replace(/\.[^.]+$/, '')
       songs.push(songFromPath(rel, f.size, f.lastModified))
-      files.set(rel, { file: f, lyricFile: lyrics.get((f.webkitRelativePath || f.name).replace(/\.[^.]+$/, '')) || null })
+      files.set(rel, { file: f, lyricFile: lyrics.get(key) || txtLyrics.get(key) || null })
     })
     return { songs: sortSongs(songs), files: files, scanned: list.length }
   }
