@@ -1,17 +1,17 @@
 {
-  "latest": "3.8.1",
+  "latest": "3.8.2",
   "minVersion": "3.3.0",
-  "notes": "v3.8.1 修复最小化到托盘与设置保存\n\n• 修复「关闭窗口时不退出软件，最小化到系统托盘」勾选后无效：勾选未真正保存也未通知主进程\n• 勾选状态正确持久化，重启后保持；关闭窗口时隐藏到系统托盘并同步收起桌面歌词，单击/双击托盘图标或再次启动软件即可恢复窗口\n• 托盘右键可退出应用；未勾选时关闭窗口仍直接退出\n• 安卓端同步版本号 3.8.1",
-  "published": "2026-12-24",
+  "notes": "v3.8.2 本地音乐库与歌词一并下载\n\n• 合并 PR #1 本地音乐库：扫描电脑/手机/平板本地音乐文件夹，离线播放；本地播放优先匹配同目录同名 .lrc 歌词，未找到才回退在线歌词\n• 下载功能新增歌词下载：单首与批量下载歌曲时，自动获取同名 .lrc 歌词保存到音频同一目录；桌面端、安卓端与浏览器模式均支持，无可用歌词时只保存音频\n• 下载列表显示「含歌词 / 无歌词」标记；本地歌曲也可直接保存到下载目录并附带其本地歌词\n• 安卓端同步本地音乐库与原生歌词保存，双端版本 3.8.2",
+  "published": "2026-12-25",
   "windows": {
-    "version": "3.8.1",
-    "url": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.8.1/XingheMusic-3.8.1-win-x64.exe",
-    "portableUrl": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.8.1/XingheMusic-3.8.1-win-x64-portable.zip",
-    "sha256": "0d4e3a780c020f1bff17e8d2dbbfade2cb533de1b65608ca2a55c916604e110a"
+    "version": "3.8.2",
+    "url": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.8.2/XingheMusic-3.8.2-win-x64.exe",
+    "portableUrl": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.8.2/XingheMusic-3.8.2-win-x64-portable.zip",
+    "sha256": "64ea5768cce966f3a61740cfb729c273a8515a6b3292ec344cfeb1c0eecbee28"
   },
   "android": {
-    "version": "3.8.1",
-    "url": "https://github.com/hfhzzdx/xinghe-music-android/releases/download/v3.8.1/XingheMusic-3.8.1-android-arm64.apk",
-    "sha256": "92ca5fc69199d2bb84e6d28470d879656f9dad8fe0f836a3aa090c9c58a35d43"
+    "version": "3.8.2",
+    "url": "https://github.com/hfhzzdx/xinghe-music-android/releases/download/v3.8.2/XingheMusic-3.8.2-android-arm64.apk",
+    "sha256": "5a03f6a62978194475109e6ad204f49eb0a6e60fc76bb0a5fe69592fac13af26"
   }
 }
