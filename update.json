@@ -1,17 +1,17 @@
 {
-  "latest": "3.8.4",
+  "latest": "3.8.5",
   "minVersion": "3.3.0",
-  "notes": "v3.8.4 本地音乐库修复（Windows + Android）\n\n• 修复导入/扫描后本地歌曲列表不显示的问题\n• 安卓端新增原生文件夹选择与递归扫描：选择音乐文件夹后自动扫描其中全部音频与同名 .lrc 歌词，记住目录授权，下次打开自动重扫\n• 安卓端「重新扫描」重新加载已选文件夹（未选目录时自动打开选择器）；「导入文件」支持一次多选音频与 .lrc 歌词\n• 本地播放优先使用同目录同名 .lrc 歌词（支持 UTF-8 / GBK），无本地歌词才回退在线获取；本地音频经本机回环服务流式播放，支持拖动\n• 本地歌曲列表新增播放全部与数量显示；桌面端与安卓端均自动记住音乐文件夹\n• 双端版本同步 3.8.4",
+  "notes": "v3.8.5 听歌识曲权限与歌词下载修复（Windows + Android）\n\n• 修复安卓端听歌识曲提示「未获得麦克风权限」（系统已授权仍被拒绝）：补充 MODIFY_AUDIO_SETTINGS 权限声明，Capacitor WebView 的麦克风请求可正常通过\n• 修复安卓端下载的歌词被系统改名为 .txt：歌词改为通用文件类型保存，保留同名 .lrc 扩展名，并与音频实际文件名对齐\n• 本地音乐库兼容旧版下载遗留的同名 .txt 歌词（内容含 LRC 时间轴才识别，同名 .lrc 始终优先）\n• 识曲权限失败提示更明确：可前往系统设置开启麦克风权限，或改用「从音频文件识别」\n• 双端版本同步 3.8.5",
   "published": "2026-12-25",
   "windows": {
-    "version": "3.8.4",
-    "url": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.8.4/XingheMusic-3.8.4-win-x64.exe",
-    "portableUrl": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.8.4/XingheMusic-3.8.4-win-x64-portable.zip",
-    "sha256": "f152eac24680db144b7bc0625baddfbf826e77f5925075c0f226b57a11d02b87"
+    "version": "3.8.5",
+    "url": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.8.5/XingheMusic-3.8.5-win-x64.exe",
+    "portableUrl": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.8.5/XingheMusic-3.8.5-win-x64-portable.zip",
+    "sha256": "ba60c92b39631472d13a78d81cfa08d597002f8c4b2fae65b992c087d98b8c77"
   },
   "android": {
-    "version": "3.8.4",
-    "url": "https://github.com/hfhzzdx/xinghe-music-android/releases/download/v3.8.4/XingheMusic-3.8.4-android-arm64.apk",
-    "sha256": "fe986c1b65cb7c18b6a34652c03ce6a773bccb28c11583064d281c0d29dcc964"
+    "version": "3.8.5",
+    "url": "https://github.com/hfhzzdx/xinghe-music-android/releases/download/v3.8.5/XingheMusic-3.8.5-android-arm64.apk",
+    "sha256": "19fe62eee97dd41856f6d271ba8d7d4bc6691795685d73c677a798bc6642766e"
   }
 }
