@@ -1,17 +1,17 @@
 {
-  "latest": "3.8.3",
+  "latest": "3.8.4",
   "minVersion": "3.3.0",
-  "notes": "v3.8.3 听歌识曲\n\n• 新增「识曲」：麦克风聆听周围音乐（10 秒）或上传音频文件识别歌曲，可一键播放或搜索识别结果\n• 仅上传音频频谱峰值指纹，不上传原始录音；支持 HTTPS_PROXY 与常见本机代理端口自动探测\n• 文件识别内置纯 JS WAV 解码兜底，mp3/m4a/flac/ogg 等走浏览器解码\n• 安卓端同步支持（麦克风权限 + CapacitorHttp 绕过 WebView CORS），双端版本 3.8.3",
+  "notes": "v3.8.4 本地音乐库修复（Windows + Android）\n\n• 修复导入/扫描后本地歌曲列表不显示的问题\n• 安卓端新增原生文件夹选择与递归扫描：选择音乐文件夹后自动扫描其中全部音频与同名 .lrc 歌词，记住目录授权，下次打开自动重扫\n• 安卓端「重新扫描」重新加载已选文件夹（未选目录时自动打开选择器）；「导入文件」支持一次多选音频与 .lrc 歌词\n• 本地播放优先使用同目录同名 .lrc 歌词（支持 UTF-8 / GBK），无本地歌词才回退在线获取；本地音频经本机回环服务流式播放，支持拖动\n• 本地歌曲列表新增播放全部与数量显示；桌面端与安卓端均自动记住音乐文件夹\n• 双端版本同步 3.8.4",
   "published": "2026-12-25",
   "windows": {
-    "version": "3.8.3",
-    "url": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.8.3/XingheMusic-3.8.3-win-x64.exe",
-    "portableUrl": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.8.3/XingheMusic-3.8.3-win-x64-portable.zip",
-    "sha256": "5857b175c3889f5a36f1d6f941fd05cf169e06b7d8ff51030b424d3ae8a76367"
+    "version": "3.8.4",
+    "url": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.8.4/XingheMusic-3.8.4-win-x64.exe",
+    "portableUrl": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.8.4/XingheMusic-3.8.4-win-x64-portable.zip",
+    "sha256": "f152eac24680db144b7bc0625baddfbf826e77f5925075c0f226b57a11d02b87"
   },
   "android": {
-    "version": "3.8.3",
-    "url": "https://github.com/hfhzzdx/xinghe-music-android/releases/download/v3.8.3/XingheMusic-3.8.3-android-arm64.apk",
-    "sha256": "f484fa514e09f5c4b1eb59b9a3300dd7d70a685c7ba89b3ac1d5969d60aef0cc"
+    "version": "3.8.4",
+    "url": "https://github.com/hfhzzdx/xinghe-music-android/releases/download/v3.8.4/XingheMusic-3.8.4-android-arm64.apk",
+    "sha256": "fe986c1b65cb7c18b6a34652c03ce6a773bccb28c11583064d281c0d29dcc964"
   }
 }
