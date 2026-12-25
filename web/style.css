@@ -161,13 +161,23 @@ img{-webkit-user-drag:none}
 .dl-tabs{display:flex;gap:22px;border-bottom:1px solid var(--line);padding-bottom:10px;margin-bottom:14px}
 .dl-tabs span{font-size:13px;color:var(--muted);cursor:pointer}
 .dl-tabs span.on{color:var(--green-d);font-weight:600}
-.dl-table-head,.dl-row{display:grid;grid-template-columns:40px minmax(160px,2fr) minmax(100px,1fr) 70px 90px 90px;gap:8px;padding:10px;align-items:center}
+.dl-table-head,.dl-row{display:grid;grid-template-columns:40px minmax(140px,2fr) minmax(90px,1fr) 64px 108px 136px;gap:8px;padding:10px;align-items:center}
 .dl-table-head{color:var(--muted);font-size:12px;border-bottom:1px solid var(--line)}
 .dl-row{border-bottom:1px solid var(--line);font-size:12px}
 .dl-q{color:var(--green-d)}
 .dl-status.done{color:var(--green-d)}
-.dl-status.downloading{color:#e09b3a}
+.dl-status.downloading,.dl-status.queued{color:#e09b3a}
 .dl-link{color:var(--green-d);text-decoration:none}
+.dl-ops{display:flex;flex-wrap:wrap;align-items:center;gap:4px 5px}
+.dl-ops .mini-btn{margin-left:0}
+.dl-ops .dl-link{margin-right:2px}
+.dl-queue-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;margin-bottom:10px;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--green-l2);font-size:12px;color:var(--muted)}
+.dl-queue-info{display:flex;align-items:center;gap:6px;flex:1 1 220px;min-width:0}
+.dl-queue-info em{font-style:normal;color:var(--muted)}
+.dl-qdot{width:8px;height:8px;flex:none;border-radius:50%;background:var(--green);box-shadow:0 0 0 3px var(--green-l)}
+.dl-qdot.paused{background:#e09b3a;box-shadow:0 0 0 3px #fdf3e3}
+.dl-queue-ops{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.dl-queue-ops .mini-btn{margin-left:0}
 
 /* ---------- 设置 ---------- */
 .setting-page{display:flex;gap:20px}
@@ -304,6 +314,8 @@ img{-webkit-user-drag:none}
 .dl-dir-bar code{color:var(--green-d);font-size:12px}
 .mini-btn{font-size:11px;padding:3px 9px;border:1px solid var(--line);border-radius:5px;color:var(--green-d);background:#fff;margin-left:6px}
 .mini-btn:hover{border-color:var(--green)}
+.mini-btn.primary{background:var(--green);border-color:var(--green);color:#fff}
+.mini-btn.primary:hover{background:var(--green-d);border-color:var(--green-d)}
 .mini-btn.danger{color:#e05252}
 .mini-btn.danger:hover{border-color:#e05252}
 .set-hint{font-size:11px;color:var(--muted);margin:6px 0 4px}
@@ -417,11 +429,16 @@ img{-webkit-user-drag:none}
   .dl-tabs{gap:8px 16px;flex-wrap:wrap;padding-bottom:8px}
   .dl-dir{margin-left:auto}
   .dl-dir-bar{line-height:2}
-  .dl-table-head,.dl-row{grid-template-columns:minmax(0,1fr) 72px 66px;gap:6px;padding:10px 6px}
+  .dl-table-head,.dl-row{grid-template-columns:minmax(0,1fr) 78px 104px;gap:6px;padding:10px 6px}
   .dl-table-head span:nth-child(1),.dl-row span:nth-child(1),
   .dl-table-head span:nth-child(3),.dl-row span:nth-child(3),
   .dl-table-head span:nth-child(4),.dl-row span:nth-child(4){display:none}
   .dl-row span:nth-child(2){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .dl-ops{gap:4px;justify-content:flex-end}
+  .dl-ops .mini-btn{padding:2px 7px}
+  .dl-queue-bar{padding:8px 10px}
+  .dl-queue-ops{gap:5px}
+  .dl-queue-ops .mini-btn{padding:2px 8px}
 
   /* 底部播放器：只保留 封面/信息/上一曲/播放/下一曲 */
   .player{height:64px}

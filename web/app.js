@@ -2,7 +2,7 @@
 const { createApp, ref, computed, onMounted, watch, nextTick } = Vue
 
 // 版本号（发布新版本时与 package.json / 服务端 / 内嵌引擎同步修改）
-const APP_VERSION = '3.8.5'
+const APP_VERSION = '3.8.6'
 // 合规模式：不内置任何音源（含第三方聚合脚本与内置直连源），仅允许用户自行导入合法音源
 const COMPLIANCE_MODE = true
 const UPDATE_MANIFEST_URL = 'https://raw.githubusercontent.com/hfhzzdx/xinghe-music/main/update.json'
@@ -157,6 +157,7 @@ const app = createApp({
     const historyPlaylists = ref(loadLS('historyPlaylists', []))
     // 下载（新增桌面直接保存）
     const downloads = ref(loadLS('downloads', [])); const dlFilter = ref('all')
+    const dlQueueRunning = ref(false); const dlQueuePaused = ref(false); const dlCurrentKey = ref('')
     // 本地音乐库（扫描终端本地文件，离线播放）
     const localSongs = ref([]); const localScanning = ref(false); const localScanMsg = ref('')
     const localKeyword = ref(''); const localDirName = ref('')
@@ -640,7 +641,21 @@ const app = createApp({
     }
 
     // ---------- 下载（桌面端/安卓端均直接保存到目录） ----------
-    const filteredDownloads = computed(()=>downloads.value.filter(d=>dlFilter.value==='all'||d.status===dlFilter.value))
+    const filteredDownloads = computed(()=>downloads.value.filter(d=>{
+      if(dlFilter.value==='all') return true
+      if(dlFilter.value==='downloading') return d.status==='queued' || d.status==='downloading'
+      return d.status===dlFilter.value
+    }))
+    const dlCounts = computed(()=>{
+      const c = { all: downloads.value.length, queued: 0, downloading: 0, done: 0, error: 0, active: 0 }
+      downloads.value.forEach(d=>{ if(c[d.status] !== undefined) c[d.status]++ })
+      c.active = c.queued + c.downloading
+      return c
+    })
+    const dlCurrentName = computed(()=>{
+      const it = downloads.value.find(d=>d.key === dlCurrentKey.value)
+      return it ? it.name : ''
+    })
     async function refreshDownloadDir(){
       if(isElectron){
         try{ downloadDir.value=await window.desktopAPI.getDownloadDir() }
@@ -797,7 +812,165 @@ const app = createApp({
       for(let i=0;i<bytes.length;i+=8192) bin += String.fromCharCode.apply(null, bytes.subarray(i, i+8192))
       return 'data:' + mime + ';base64,' + btoa(bin)
     }
-    async function saveDownloadTask(item, s, quality){
+    // ---------- 下载队列管理：顺序下载、暂停/继续、删除、失败重试，退出重进可恢复队列 ----------
+    // 下载文件名 → {歌曲名, 艺术家} 映射：纠正旧版安卓下载（文件名「歌名 - 歌手」）被本地扫描解析反的问题
+    function dlBaseFromPath(p){
+      const s = String(p || '').replace(/^file:\/+/i, '').replace(/\\/g, '/')
+      return (s.split('/').pop() || '').toLowerCase()
+    }
+    function dlNameMapLoad(){ return loadLS('dlNameMap', {}) || {} }
+    function registerDlName(path, name, artists){
+      if(!path || !name) return
+      const base = dlBaseFromPath(path)
+      if(!base) return
+      const map = dlNameMapLoad()
+      map[base] = [String(name), String(artists || '')]
+      const keys = Object.keys(map)
+      if(keys.length > 8000){ for(const k of keys.slice(0, keys.length - 8000)) delete map[k] }
+      saveLS('dlNameMap', map)
+    }
+    function fixLocalSongMeta(songs){
+      if(!songs || !songs.length) return
+      const map = dlNameMapLoad()
+      let dirty = false
+      // 旧下载历史兜底（v3.8.5 及以前下载的任务没有写入映射，这里按任务 path 的文件名补齐）
+      downloads.value.forEach(d=>{
+        if(!d || !d.path || !d.name) return
+        const b = dlBaseFromPath(d.path)
+        if(b && !map[b]){ map[b] = [String(d.name), String(d.artists || '')]; dirty = true }
+      })
+      if(dirty) saveLS('dlNameMap', map)
+      // 反置索引（歌手|歌名）：个别旧文件名与记录不完全一致（例如系统加了重名后缀）时，
+      // 若解析结果恰好是某条下载记录的「歌名↔歌手」反置，也能纠正回来
+      const rev = new Map()
+      Object.keys(map).forEach(k=>{
+        const v = map[k]
+        if(v && v[0] && v[1]) rev.set(String(v[1]).toLowerCase() + '|' + String(v[0]).toLowerCase(), v)
+      })
+      let changed = false
+      songs.forEach(s=>{
+        let m = map[dlBaseFromPath(s.localPath)]
+        if(!m && s.artists){
+          m = rev.get(String(s.name || '').toLowerCase() + '|' + String(s.artists).toLowerCase())
+        }
+        if(!m) return
+        const nm = String(m[0] || ''), ar = String(m[1] || '')
+        if(nm && (s.name !== nm || (ar && s.artists !== ar))){
+          s.name = nm; if(ar) s.artists = ar; changed = true
+        }
+      })
+      if(changed && window.XingheLocal && window.XingheLocal.sortSongs) window.XingheLocal.sortSongs(songs)
+    }
+    // 启动时处理上次退出被中断的下载任务：从「下载中」退回排队（已暂停），不自动消耗流量，等用户点「继续下载」
+    function normalizeDownloadsOnStart(){
+      let touched = false, mapDirty = false
+      const map = dlNameMapLoad()
+      downloads.value.forEach(d=>{
+        if(!d) return
+        if(d.status === 'downloading'){ d.status = 'queued'; d.statusText = '已暂停'; touched = true }
+        else if(d.status === 'queued' && !d.statusText){ d.statusText = '排队中…'; touched = true }
+        if(d.path && d.name){
+          const b = dlBaseFromPath(d.path)
+          if(b && !map[b]){ map[b] = [String(d.name), String(d.artists || '')]; mapDirty = true }
+        }
+      })
+      if(touched) saveLS('downloads', downloads.value)
+      if(mapDirty){
+        const keys = Object.keys(map)
+        if(keys.length > 8000){ for(const k of keys.slice(0, keys.length - 8000)) delete map[k] }
+        saveLS('dlNameMap', map)
+      }
+    }
+    function dlSongKey(s){ return String(s.id || '') + '|' + String(s.platform || 'wy') + '|' + String(s.name || '') + '|' + String(s.artists || '') }
+    function makeDownloadItem(s, quality){
+      return {
+        key: Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+        id: s.id || '', name: s.name, artists: s.artists || '', album: s.album || '',
+        platform: s.platform || 'wy', quality: quality || dlQuality.value,
+        status: 'queued', statusText: '排队中…', href: '', path: '',
+        lyric: '', lyricPath: '', local: !!s.local, localPath: s.localPath || '',
+        duration: s.duration || 0, err: ''
+      }
+    }
+    // 批量加入队列（同曲已在排队/下载中则跳过），按入队顺序依次下载
+    function enqueueDownloads(songs, quality){
+      const pending = new Set(downloads.value.filter(d=>d.status === 'queued' || d.status === 'downloading').map(d=>dlSongKey(d)))
+      const batch = []
+      for(const s of (songs || [])){
+        if(!s || !s.name) continue
+        const k = dlSongKey(s)
+        if(pending.has(k)) continue
+        pending.add(k)
+        batch.push(makeDownloadItem(s, quality))
+      }
+      if(batch.length){ downloads.value.unshift(...batch); saveLS('downloads', downloads.value) }
+      return batch.length
+    }
+    async function runDownloadQueue(){
+      if(dlQueueRunning.value) return
+      dlQueuePaused.value = false
+      dlQueueRunning.value = true
+      let processed = 0
+      try{
+        while(true){
+          if(dlQueuePaused.value) break
+          const next = downloads.value.find(d=>d.status === 'queued')
+          if(!next) break
+          dlCurrentKey.value = next.key
+          next.status = 'downloading'; next.statusText = '解析音源…'; next.err = ''
+          saveLS('downloads', downloads.value)
+          await saveDownloadTask(next)
+          processed++
+          dlCurrentKey.value = ''
+          const alive = downloads.value.some(d=>d.key === next.key)
+          if(alive){
+            if(next.status === 'done') showToast('下载完成：' + next.name + (next.lyric === 'yes' ? '（含歌词）' : ''))
+            else if(next.status === 'error') showToast('下载失败：' + next.name + ' - ' + next.statusText)
+          }
+          saveLS('downloads', downloads.value)
+        }
+      }finally{
+        dlQueueRunning.value = false
+        dlCurrentKey.value = ''
+        if(!dlQueuePaused.value && processed > 0 && !downloads.value.some(d=>d.status === 'queued')){
+          showToast('下载队列已全部完成')
+        }
+      }
+    }
+    function pauseDownloadQueue(){
+      if(!dlQueueRunning.value) return
+      dlQueuePaused.value = true
+      showToast('当前任务完成后暂停队列')
+    }
+    function resumeDownloadQueue(){
+      dlQueuePaused.value = false
+      if(dlQueueRunning.value) return
+      if(!downloads.value.some(d=>d.status === 'queued')) return
+      runDownloadQueue()
+    }
+    function removeDownload(d){
+      if(!d) return
+      const idx = downloads.value.findIndex(x=>x.key === d.key)
+      if(idx < 0) return
+      const wasDownloading = d.status === 'downloading' && d.key === dlCurrentKey.value
+      downloads.value.splice(idx, 1)
+      saveLS('downloads', downloads.value)
+      if(wasDownloading) showToast('已取消任务（正在进行的请求可能仍会保存该文件）')
+      else if(d.status === 'done') showToast('已删除任务记录（不删除已下载的文件）')
+      else showToast('已删除任务')
+    }
+    function clearDownloads(status){
+      if(status !== 'done' && status !== 'error') return
+      const n = downloads.value.filter(d=>d.status === status).length
+      if(!n) return
+      downloads.value = downloads.value.filter(d=>d.status !== status)
+      saveLS('downloads', downloads.value)
+      showToast('已清空' + (status === 'done' ? '已完成' : '失败') + '记录（不删除已下载的文件）')
+    }
+
+    async function saveDownloadTask(item){
+      const quality = item.quality
+      const s = { id: item.id || '', name: item.name || '', artists: item.artists || '', album: item.album || '', platform: item.platform || 'wy', duration: item.duration || 0, local: !!item.local, localPath: item.localPath || '' }
       try{
         const use = buildUseList().join(',')
         item.statusText = '解析音源…'; saveLS('downloads',downloads.value)
@@ -816,11 +989,15 @@ const app = createApp({
         if(d.code!==0||(!localFile && !d.data.url))throw new Error(d.message||'无法解析链接')
         const lyricText = await lyricPromise
         if(isElectron){
+          item.statusText = '正在下载…'; saveLS('downloads', downloads.value)
           const res=await window.desktopAPI.saveDownload({
             url:d.data.url,name:s.name,artists:s.artists,id:s.id||'',platform:s.platform||'wy',
             quality:d.data.quality||quality,lyricText,filename:localFilename,raw:localRaw
           })
-          if(res.ok){item.status='done';item.statusText='已完成';item.path=res.path;item.lyric=res.lyricOk?'yes':'no';item.lyricPath=res.lyricPath||''}
+          if(res.ok){
+            item.status='done';item.statusText='已完成';item.path=res.path;item.lyric=res.lyricOk?'yes':'no';item.lyricPath=res.lyricPath||''
+            registerDlName(res.path, s.name, s.artists)
+          }
           else{item.status='error';item.statusText=res.error||'保存失败'}
         }else if(isEmbedded){
           const plugin = nativeDownloadPlugin()
@@ -829,7 +1006,7 @@ const app = createApp({
           const ext = /flac|ape|wav|lossless/i.test(realQ) ? '.flac' : '.mp3'
           const safe = String(s.name||'歌曲').replace(/[\\/:*?"<>|]/g,'_')
           const artist = String(s.artists||s.artist||'').replace(/[\\/:*?"<>|]/g,'_').slice(0,40)
-          const filename = localFilename || (safe + (artist ? (' - ' + artist) : '') + ext)
+          const filename = localFilename || ((artist ? artist + ' - ' : '') + safe + ext)
           const mime = ext === '.flac' ? 'audio/flac' : 'audio/mpeg'
           const lyricFilename = filename.replace(/\.[^.]+$/, '') + '.lrc'
           const payload = {url:d.data.url, filename, mime, lyricText, lyricFilename}
@@ -851,6 +1028,7 @@ const app = createApp({
             item.lyric = res.lyricOk ? 'yes' : 'no'
             item.lyricPath = res.lyricPath || ''
             item.href = ''
+            registerDlName(item.path, s.name, s.artists)
           }else throw new Error('保存失败')
         }else{
           // 浏览器模式：生成下载链接，由用户确认保存位置
@@ -869,28 +1047,34 @@ const app = createApp({
           item.status='done';item.statusText='点击下载';item.lyric=lyricText?'yes':'no'
         }
       }catch(e){
-        item.status='error';item.statusText=(e && (e.message || e.errorMessage)) || e.message || '下载失败'
+        item.status='error';item.statusText=errMsg(e) || '下载失败';item.err=item.statusText
       }
       saveLS('downloads',downloads.value)
     }
-    async function downloadSong(s){
-      const q=dlQuality.value
-      const item={key:Date.now()+'_'+Math.random().toString(36).slice(2,6),id:s.id||'',name:s.name,artists:s.artists||'',platform:s.platform||'wy',quality:q,status:'downloading',statusText:'解析音源…',href:'',path:'',lyric:'',lyricPath:'',local:!!s.local,localPath:s.localPath||'',duration:s.duration||0}
-      downloads.value.unshift(item);saveLS('downloads',downloads.value)
-      showToast('开始下载：'+s.name)
-      await saveDownloadTask(item,s,q)
-      if(item.status==='done') showToast('下载完成：'+s.name+(item.lyric==='yes'?'（含歌词）':''))
-      else if(item.status==='error') showToast('下载失败：'+item.statusText)
+    function downloadSong(s){
+      if(!s || !s.name) return
+      const k = dlSongKey(s)
+      if(downloads.value.some(d=>(d.status === 'queued' || d.status === 'downloading') && dlSongKey(d) === k)){
+        showToast('已在下载队列中：' + s.name); return
+      }
+      downloads.value.unshift(makeDownloadItem(s, dlQuality.value))
+      saveLS('downloads', downloads.value)
+      showToast('已加入下载队列：' + s.name)
+      resumeDownloadQueue()
     }
     function retryDownload(d){
-      d.status='downloading';d.statusText='重试中…';saveLS('downloads',downloads.value)
-      saveDownloadTask(d,{id:d.id||'',name:d.name,artists:d.artists,platform:d.platform||'wy',local:!!d.local,localPath:d.localPath||'',duration:d.duration||0},d.quality)
+      if(!d) return
+      if(d.status === 'queued' || d.status === 'downloading') return
+      d.status='queued'; d.statusText='排队中…'; d.err=''; d.path=''; d.href=''; d.lyric=''; d.lyricPath=''
+      saveLS('downloads', downloads.value)
+      resumeDownloadQueue()
     }
-    async function downloadAll(){
+    function downloadAll(){
       const pl=detailPlaylist.value; if(!pl||!pl.songs.length)return
-      showToast('开始批量下载 '+pl.songs.length+' 首（含歌词，后台顺序进行）')
-      for(const s of pl.songs){ await downloadSong(s) }
-      showToast('批量下载结束')
+      const n = enqueueDownloads(pl.songs, dlQuality.value)
+      if(!n){ showToast('所选歌曲均已在下载队列中'); return }
+      showToast('已加入下载队列 ' + n + ' 首（含歌词，后台顺序进行）')
+      resumeDownloadQueue()
     }
 
     // ---------- 自定义音源导入 ----------
@@ -965,6 +1149,7 @@ const app = createApp({
     async function applyLocalScan(result, dirName){
       localFileMap.clear()
       result.files.forEach((rec, rel) => localFileMap.set(rel, rec))
+      fixLocalSongMeta(result.songs)
       localSongs.value = result.songs
       localDirName.value = dirName || ''
       localScanMsg.value = result.songs.length
@@ -2157,6 +2342,7 @@ const app = createApp({
       const saved=loadLS('server','')
       if(saved)serverUrl.value=saved
       applyTheme();checkServer()
+      normalizeDownloadsOnStart()
       refreshDownloadDir();syncSources();refreshCacheStats();ensureLocalLibrary()
       // 恢复上次「正在播放」状态（列表、当前歌曲、播放位置、播放模式），默认暂停不自动出声
       if(restorePlayState()) showToast('已恢复上次播放，点击播放继续')
@@ -2212,7 +2398,7 @@ const app = createApp({
       ranks, curRank, rankSongs, rankPlatform, rankPlatforms, switchRankPlatform, rankGroups, favView, favorites, savedPlaylists,
       cacheEnabled, cacheMaxMB, cacheStats, cacheUsedText, applyCacheConfig, clearAudioCache, refreshCacheStats,
       hisView, historySongs, historyPlaylists, clearHistory, removeHistoryPl, fmtDate,
-      downloads, dlFilter, filteredDownloads, downloadDir, androidDlName, refreshDownloadDir, chooseDownloadDir, resetDownloadDir, openDownloadDir, retryDownload, downloadAll,
+      downloads, dlFilter, filteredDownloads, dlCounts, dlQueueRunning, dlQueuePaused, dlCurrentName, downloadDir, androidDlName, refreshDownloadDir, chooseDownloadDir, resetDownloadDir, openDownloadDir, retryDownload, downloadAll, pauseDownloadQueue, resumeDownloadQueue, removeDownload, clearDownloads,
       localSongs, displayLocalSongs, localScanning, localScanMsg, localKeyword, localDirName, localDirInput, localFileInput, localPickerSupported,
       pickLocalDir, pickLocalFiles, rescanLocal, onLocalFilesChosen, clearLocalLibrary, playAllLocal, localRememberSupported,
       showRecognize, recogState, recogSec, recogLevel, recogMsg, recogResult, recogFileInput,
