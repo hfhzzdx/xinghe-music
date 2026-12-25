@@ -7,7 +7,7 @@
 (function (global) {
   'use strict'
 
-  const VERSION = '3.8.1'
+  const VERSION = '3.8.2'
   // 合规模式：不加载内置第三方音源，仅允许用户自行导入的合法音源
   const COMPLIANCE_MODE = true
   const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'

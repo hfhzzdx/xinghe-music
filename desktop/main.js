@@ -554,42 +554,63 @@ ipcMain.handle('open-download-dir', async () => {
   return shell.openPath(dir)
 })
 
-// 真实下载：主进程 fetch 音频直链并写入指定目录（不经过浏览器另存）
+// 真实下载：主进程 fetch 音频直链（或接收本地文件内容）并写入指定目录，同时保存同名 .lrc 歌词
 ipcMain.handle('save-download', async (e, task) => {
-  const { url, name, artists, quality } = task || {}
-  if (!url || !/^https?:\/\//i.test(url)) throw new Error('无效下载链接')
+  const { url, name, artists, quality, raw, filename, lyricText } = task || {}
+  const isLocalRaw = raw != null
+  if (!isLocalRaw && (!url || !/^https?:\/\//i.test(url))) throw new Error('无效下载链接')
   const dir = readPref().downloadDir || defaultDownloadDir()
   fs.mkdirSync(dir, { recursive: true })
-  const ext = /flac/i.test(quality || '') ? '.flac' : '.mp3'
-  const base = safeName(artists ? artists + ' - ' + name : name) + ext
+  const fileExt = (() => {
+    const m = /\.([a-z0-9]+)$/i.exec(String(filename || '').trim())
+    if (m) return '.' + m[1].toLowerCase()
+    return /flac|ape|wav|lossless/i.test(quality || '') ? '.flac' : '.mp3'
+  })()
+  const base = safeName(artists ? artists + ' - ' + name : name) + fileExt
   let file = path.join(dir, base)
   let i = 1
-  while (fs.existsSync(file)) { file = path.join(dir, safeName(base.replace(/\.[^.]+$/, '')) + ' (' + (i++) + ')' + ext) }
+  while (fs.existsSync(file)) { file = path.join(dir, safeName(base.replace(/\.[^.]+$/, '')) + ' (' + (i++) + ')' + fileExt) }
   try {
-    const fetchBuf = async (u) => {
-      const ctrl = new AbortController()
-      const timer = setTimeout(() => ctrl.abort(), 120000)
-      const res = await fetch(u, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: ctrl.signal })
-      clearTimeout(timer)
-      if (!res.ok) throw new Error('HTTP ' + res.status)
-      return Buffer.from(await res.arrayBuffer())
-    }
     let buf
-    try { buf = await fetchBuf(url) }
-    catch (e) {
-      // 直链过期 → 请求后端强制刷新重解析
-      const base = `http://127.0.0.1:${serverPort}`
-      const u = new URL(base + '/api/url')
-      u.searchParams.set('id', task.id || ''); u.searchParams.set('name', name)
-      u.searchParams.set('artists', artists || ''); u.searchParams.set('quality', quality || '')
-      u.searchParams.set('platform', task.platform || 'wy'); u.searchParams.set('refresh', '1')
-      const fresh = await fetch(u.toString()).then(r => r.json())
-      if (fresh.code !== 0 || !fresh.data.url) throw new Error('直链过期且刷新失败')
-      buf = await fetchBuf(fresh.data.url)
+    if (isLocalRaw) {
+      buf = Buffer.isBuffer(raw) ? raw : (raw instanceof Uint8Array ? Buffer.from(raw) : Buffer.from(raw))
+      if (buf.length < 128) throw new Error('本地文件内容无效')
+    } else {
+      const fetchBuf = async (u) => {
+        const ctrl = new AbortController()
+        const timer = setTimeout(() => ctrl.abort(), 120000)
+        const res = await fetch(u, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: ctrl.signal })
+        clearTimeout(timer)
+        if (!res.ok) throw new Error('HTTP ' + res.status)
+        return Buffer.from(await res.arrayBuffer())
+      }
+      try { buf = await fetchBuf(url) }
+      catch (er) {
+        // 直链过期 → 请求后端强制刷新重解析
+        const base = `http://127.0.0.1:${serverPort}`
+        const u = new URL(base + '/api/url')
+        u.searchParams.set('id', task.id || ''); u.searchParams.set('name', name)
+        u.searchParams.set('artists', artists || ''); u.searchParams.set('quality', quality || '')
+        u.searchParams.set('platform', task.platform || 'wy'); u.searchParams.set('refresh', '1')
+        const fresh = await fetch(u.toString()).then(r => r.json())
+        if (fresh.code !== 0 || !fresh.data.url) throw new Error('直链过期且刷新失败')
+        buf = await fetchBuf(fresh.data.url)
+      }
+      if (buf.length < 1024) throw new Error('下载内容过小')
     }
-    if (buf.length < 1024) throw new Error('下载内容过小')
     fs.writeFileSync(file, buf)
-    return { ok: true, path: file, size: buf.length }
+    // 同名 .lrc 歌词与音频保存在同一目录，本地音乐库扫描时会自动匹配
+    let lyricPath = ''
+    let lyricOk = false
+    const lrc = String(lyricText || '').trim()
+    if (lrc && /\[\d{1,3}:\d{1,2}/.test(lrc) && lrc.length < 2 * 1024 * 1024) {
+      try {
+        lyricPath = file.replace(/\.[^.]+$/, '') + '.lrc'
+        fs.writeFileSync(lyricPath, lrc, 'utf8')
+        lyricOk = true
+      } catch (er) { lyricPath = '' }
+    }
+    return { ok: true, path: file, size: buf.length, lyricPath, lyricOk }
   } catch (err) {
     return { ok: false, error: err.message }
   }

@@ -534,3 +534,8 @@ img{-webkit-user-drag:none}
 .local-hint{margin-bottom:8px}
 .local-msg{font-size:13px;color:var(--muted);margin-bottom:10px}
 .local-search{margin-bottom:12px;max-width:520px}
+
+/* 下载歌词标记 */
+.dl-hint{margin:-2px 0 10px}
+.dl-lyric{display:inline-block;margin-left:8px;padding:1px 6px;border-radius:4px;font-size:11px;font-style:normal;background:var(--green-l);color:var(--green-d);border:1px solid var(--green)}
+.dl-lyric.none{background:var(--bg-soft);color:var(--muted);border-color:var(--line)}

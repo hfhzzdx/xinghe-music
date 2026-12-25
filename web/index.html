@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#ffffff">
 <title>星河音乐 · Xinghe Music</title>
-<link rel="stylesheet" href="style.css?v=3.8.1">
+<link rel="stylesheet" href="style.css?v=3.8.2">
 </head>
 <body>
 <div id="app" v-cloak>
@@ -250,10 +250,11 @@
           <span class="dl-dir" @click="openDownloadDir">{{ isEmbedded ? '📁 查看保存位置' : '📂 打开下载目录' }}</span>
         </div>
         <div class="dl-dir-bar">下载目录：<code>{{ downloadDir }}</code> <button class="mini-btn" @click="chooseDownloadDir">{{ isEmbedded ? '选择目录' : '更改' }}</button><button class="mini-btn" v-if="isEmbedded && androidDlName" @click="resetDownloadDir">恢复默认</button></div>
+        <div class="set-hint dl-hint">下载歌曲时会自动下载同名 <code>.lrc</code> 歌词到同一目录，本地音乐库扫描时可直接匹配；无可用歌词时只保存音频。</div>
         <div class="dl-table-head"><span>#</span><span>歌曲名</span><span>艺术家</span><span>品质</span><span>状态</span><span>操作</span></div>
         <div class="dl-row" v-for="(d,i) in filteredDownloads" :key="d.key">
           <span>{{ i+1 }}</span><span>{{ d.name }}</span><span>{{ d.artists }}</span>
-          <span class="dl-q">{{ d.quality }}</span><span :class="['dl-status', d.status]">{{ d.statusText }}</span>
+          <span class="dl-q">{{ d.quality }}</span><span :class="['dl-status', d.status]">{{ d.statusText }}<em class="dl-lyric" v-if="d.lyric==='yes'">含歌词</em><em class="dl-lyric none" v-else-if="d.lyric==='no'">无歌词</em></span>
           <span>
             <a :href="d.path?('file:///'+d.path):d.href" v-if="d.path||d.href" class="dl-link" @click.prevent="openDownloadDir">{{ isEmbedded ? '查看位置' : (d.path?'打开文件':'重新下载') }}</a>
             <button class="mini-btn" v-if="d.status==='error'" @click="retryDownload(d)">重试</button>
@@ -656,8 +657,8 @@
 </div>
 
 <script src="vendor/vue.global.prod.js"></script>
-<script src="embedded-api.js?v=3.8.1"></script>
-<script src="local-library.js?v=3.8.1"></script>
-<script src="app.js?v=3.8.1"></script>
+<script src="embedded-api.js?v=3.8.2"></script>
+<script src="local-library.js?v=3.8.2"></script>
+<script src="app.js?v=3.8.2"></script>
 </body>
 </html>

@@ -2016,7 +2016,7 @@ const server = http.createServer(async (req, res) => {
   const q = u.searchParams
 
   try {
-    if (p === '/api/health') return ok(res, { status: 'ok', version: '3.8.1', time: Date.now(), customSources: sourceStore.size, complianceMode: COMPLIANCE_MODE })
+    if (p === '/api/health') return ok(res, { status: 'ok', version: '3.8.2', time: Date.now(), customSources: sourceStore.size, complianceMode: COMPLIANCE_MODE })
 
     if (p === '/api/share') return ok(res, await parseShare(q.get('url') || q.get('text')))
 
@@ -2080,6 +2080,22 @@ const server = http.createServer(async (req, res) => {
       const song = { id: q.get('id') || '', name: q.get('name') || '', artists: q.get('artists') || q.get('artist') || '', platform: q.get('platform') || 'wy', duration: Number(q.get('duration')) || 0 }
       if (!song.name && !song.id) throw new Error('缺少歌曲信息')
       return ok(res, await getLyric(song))
+    }
+
+    // 浏览器模式歌词文件下载（桌面端/安卓端直接写入本地目录）
+    if (p === '/api/lyric/download') {
+      const song = { id: q.get('id') || '', name: q.get('name') || '', artists: q.get('artists') || q.get('artist') || '', platform: q.get('platform') || 'wy', duration: Number(q.get('duration')) || 0 }
+      if (!song.name && !song.id) throw new Error('缺少歌曲信息')
+      const data = await getLyric(song)
+      const lrc = String((data && data.lyric) || (data && data.tlyric) || '')
+      if (!/\[\d{1,3}:\d{1,2}/.test(lrc)) throw new Error('暂无歌词')
+      const safe = String(song.name || '未命名').replace(/[\\/:*?"<>|]/g, '_').slice(0, 120)
+      res.writeHead(200, {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Content-Disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(safe + '.lrc'),
+        'Content-Length': Buffer.byteLength(lrc, 'utf8')
+      })
+      return res.end(lrc)
     }
 
     if (p === '/api/cache/lookup') {
