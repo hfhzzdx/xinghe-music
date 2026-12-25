@@ -2,7 +2,7 @@
 const { createApp, ref, computed, onMounted, watch, nextTick } = Vue
 
 // 版本号（发布新版本时与 package.json / 服务端 / 内嵌引擎同步修改）
-const APP_VERSION = '3.8.3'
+const APP_VERSION = '3.8.4'
 // 合规模式：不内置任何音源（含第三方聚合脚本与内置直连源），仅允许用户自行导入合法音源
 const COMPLIANCE_MODE = true
 const UPDATE_MANIFEST_URL = 'https://raw.githubusercontent.com/hfhzzdx/xinghe-music/main/update.json'
@@ -70,7 +70,7 @@ const SongTable = {
   setup(props, { emit }) {
     function fmt(s) { s = Math.floor(s || 0); return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0') }
     function isFav(s) { return (props.favorites || []).some(x => x.name === s.name && x.id === s.id) }
-    function pShort(p) { return ({ qq: 'QQ', qishui: '汽水', ximalaya: '喜马', kw: '酷我' }[p]) || String(p || '').toUpperCase() }
+    function pShort(p) { return ({ qq: 'QQ', qishui: '汽水', ximalaya: '喜马', kw: '酷我', local: '本地' }[p]) || String(p || '').toUpperCase() }
     let lastClick = { t: 0, i: -1 }
     function rowClick(s, list, i) {
       // 触屏设备单击即播放；桌面端单击选中、双击播放（300ms 内二次点击模拟双击）
@@ -161,8 +161,20 @@ const app = createApp({
     const localSongs = ref([]); const localScanning = ref(false); const localScanMsg = ref('')
     const localKeyword = ref(''); const localDirName = ref('')
     const localDirInput = ref(null); const localFileInput = ref(null)
-    const localPickerSupported = !!(window.XingheLocal && window.XingheLocal.supportsDirectoryPicker())
-    const localFileMap = new Map() // localPath -> {handle|file, lyricHandle|lyricFile}
+    // 安卓原生本地音乐插件（XingheLocal）：SAF 选文件夹/多选文件、递归扫描音频与 .lrc、本机回环流式播放
+    const nativeLocal = (function(){
+      try{
+        const C = window.Capacitor
+        if(!C || typeof C.isNativePlatform !== 'function' || !C.isNativePlatform()) return null
+        if(typeof C.isPluginAvailable === 'function' && !C.isPluginAvailable('XingheLocal')) return null
+        if(C.Plugins && C.Plugins.XingheLocal) return C.Plugins.XingheLocal
+        if(typeof C.registerPlugin === 'function') return C.registerPlugin('XingheLocal')
+      }catch(e){}
+      return null
+    })()
+    const localPickerSupported = !!(nativeLocal || (window.XingheLocal && window.XingheLocal.supportsDirectoryPicker()))
+    const localRememberSupported = !!(nativeLocal || localPickerSupported)
+    const localFileMap = new Map() // localPath -> {handle|file, lyricHandle|lyricFile, url?, lyricText?, fileName?}
     let localRescanTried = false
     const displayLocalSongs = computed(() => {
       const kw = localKeyword.value.trim().toLowerCase()
@@ -960,6 +972,85 @@ const app = createApp({
         : '没有扫描到音乐文件（支持 mp3 / flac / m4a / aac / ogg / opus / wav 等）'
       probeLocalDurations(result.songs)
     }
+    // 原生插件返回 entries（path/size/mtime/url/lyricText）→ 与 scanFileList 同构结果
+    function nativeScanToResult(res){
+      const files = new Map(); const songs = []
+      const entries = (res && res.entries) || []
+      entries.forEach(e => {
+        if(!e || !e.path || !window.XingheLocal || !window.XingheLocal.isAudioFile(e.path)) return
+        const s = window.XingheLocal.songFromPath(e.path, e.size, e.mtime)
+        songs.push(s)
+        files.set(e.path, {
+          url: e.url || '',
+          fileName: String(e.path).split('/').pop() || e.path,
+          lyricText: e.lyricText || ''
+        })
+      })
+      if(window.XingheLocal && window.XingheLocal.sortSongs) window.XingheLocal.sortSongs(songs)
+      return { songs: songs, files: files, scanned: entries.length }
+    }
+    function errMsg(e){ return (e && (e.message || e.errorMessage)) || String(e || '') }
+    async function nativePickFolder(){
+      if(!nativeLocal || localScanning.value) return
+      localScanning.value = true; localScanMsg.value = '正在选择音乐文件夹…'
+      try{
+        const res = await nativeLocal.pickFolder()
+        const result = nativeScanToResult(res)
+        await applyLocalScan(result, (res && res.name) || localDirName.value)
+        if(result.songs.length) showToast('本地音乐扫描完成：' + result.songs.length + ' 首')
+        else showToast('没有扫描到音乐文件（支持 mp3 / flac / m4a / wav 等）')
+      }catch(e){
+        const msg = errMsg(e)
+        if(!/取消/.test(msg)){ localScanMsg.value = '选择文件夹失败：' + msg; showToast('选择文件夹失败：' + msg) }
+        else if(!localSongs.value.length) localScanMsg.value = ''
+      }finally{ localScanning.value = false }
+    }
+    async function nativeScanSaved(opts){
+      opts = opts || {}
+      if(!nativeLocal || localScanning.value) return
+      localScanning.value = true
+      if(!opts.silent) localScanMsg.value = '正在扫描本地音乐…'
+      try{
+        const res = await nativeLocal.scanFolder()
+        const result = nativeScanToResult(res)
+        await applyLocalScan(result, (res && res.name) || localDirName.value)
+        if(!opts.silent){
+          if(result.songs.length) showToast('本地音乐扫描完成：' + result.songs.length + ' 首')
+          else showToast('没有扫描到音乐文件（支持 mp3 / flac / m4a / wav 等）')
+        }
+      }catch(e){
+        const msg = errMsg(e)
+        if(/尚未选择|NO_FOLDER/.test(msg)){
+          if(opts.fallbackPick){ localScanning.value = false; await nativePickFolder(); return }
+          if(!opts.silent) localScanMsg.value = '还没有选择音乐文件夹，请先点「选择音乐文件夹」'
+        }else{
+          if(!opts.silent){ localScanMsg.value = '扫描失败：' + msg; showToast('扫描失败：' + msg) }
+          // 目录被移动/授权失效 → 引导重新选择文件夹
+          if(opts.fallbackPick){ localScanning.value = false; await nativePickFolder(); return }
+        }
+      }finally{ localScanning.value = false }
+    }
+    async function nativePickFiles(){
+      if(!nativeLocal || localScanning.value) return
+      localScanning.value = true; localScanMsg.value = '正在导入本地文件…'
+      try{
+        const res = await nativeLocal.pickFiles()
+        const result = nativeScanToResult(res)
+        await applyLocalScan(result, (res && res.name) || localDirName.value)
+        const added = Number(res && res.added) || 0
+        if(added > 0) showToast('已导入 ' + added + ' 个文件' + (result.songs.length ? '，本地库共 ' + result.songs.length + ' 首' : ''))
+        else if(result.songs.length) showToast('未发现新的音频文件（已选文件可能已在本地库）')
+        else showToast('所选文件中没有音频文件（支持 mp3 / flac / m4a / wav 等）')
+      }catch(e){
+        const msg = errMsg(e)
+        if(!/取消/.test(msg)){ localScanMsg.value = '导入文件失败：' + msg; showToast('导入文件失败：' + msg) }
+        else if(!localSongs.value.length) localScanMsg.value = ''
+      }finally{ localScanning.value = false }
+    }
+    async function pickLocalFiles(){
+      if(nativeLocal){ await nativePickFiles(); return }
+      if(localFileInput.value) localFileInput.value.click()
+    }
     async function scanLocalHandle(handle){
       localScanning.value = true; localScanMsg.value = '正在扫描本地音乐…'
       try{
@@ -972,6 +1063,7 @@ const app = createApp({
     }
     async function pickLocalDir(){
       if(!window.XingheLocal) return
+      if(nativeLocal){ await nativePickFolder(); return }
       if(!localPickerSupported){ if(localDirInput.value) localDirInput.value.click(); return }
       try{
         const handle = await window.showDirectoryPicker()
@@ -980,10 +1072,11 @@ const app = createApp({
         await scanLocalHandle(handle)
       }catch(e){ if(e && e.name !== 'AbortError') showToast('选择文件夹失败：' + (e.message || e)) }
     }
-    // 打开本地页/启动时：有已保存目录且已授权则自动重扫；需授权则等用户点「重新扫描」
+    // 打开本地页/启动时：有已保存目录则自动重扫（安卓原生目录授权持久化；浏览器需已授权）
     async function ensureLocalLibrary(){
       if(localRescanTried || localSongs.value.length || !window.XingheLocal) return
       localRescanTried = true
+      if(nativeLocal){ await nativeScanSaved({ silent: true, fallbackPick: false }); return }
       try{
         const handle = await window.XingheLocal.loadRootHandle()
         if(!handle) return
@@ -994,6 +1087,7 @@ const app = createApp({
     }
     async function rescanLocal(){
       if(!window.XingheLocal) return
+      if(nativeLocal){ await nativeScanSaved({ silent: false, fallbackPick: true }); return }
       try{
         const handle = await window.XingheLocal.loadRootHandle()
         if(handle){
@@ -1012,14 +1106,18 @@ const app = createApp({
         const result = window.XingheLocal.scanFileList(files)
         await applyLocalScan(result, '')
         if(result.songs.length) showToast('已导入 ' + result.songs.length + ' 首本地歌曲')
+        else showToast('所选文件中没有音频文件（支持 mp3 / flac / m4a / wav 等）')
       }finally{
         localScanning.value = false
         if(ev.target) ev.target.value = ''
       }
     }
     async function clearLocalLibrary(){
-      localSongs.value = []; localFileMap.clear(); localDirName.value = ''; localScanMsg.value = ''
+      localSongs.value = []; localFileMap.clear(); localDirName.value = ''; localScanMsg.value = ''; localKeyword.value = ''
       if(window.XingheLocal) await window.XingheLocal.clearRootHandle()
+      if(nativeLocal && typeof nativeLocal.clearLibrary === 'function'){
+        try{ await nativeLocal.clearLibrary() }catch(e){}
+      }
       showToast('本地音乐库已清空（不删除你的音乐文件）')
     }
     async function getLocalFile(s){
@@ -1027,15 +1125,37 @@ const app = createApp({
       if(!rec) return null
       if(rec.file) return rec.file
       if(rec.handle) return await rec.handle.getFile()
+      if(rec.url){
+        // 原生插件本机回环 URL：下载本地歌曲时读回字节并包装成 File（播放不走这里，直接流式播放）
+        const r = await fetch(rec.url)
+        if(!r.ok) throw new Error('读取本地文件失败')
+        const blob = await r.blob()
+        const fname = rec.fileName || (String(s.localPath || '').split('/').pop() || 'local')
+        try{ return new File([blob], fname, { type: blob.type || 'application/octet-stream' }) }
+        catch(e){ try{ blob.name = fname }catch(e2){} return blob }
+      }
       return null
+    }
+    // 本地歌曲的可播放 URL：原生直接回环流式地址（支持 Range 拖动）；浏览器/桌面用 Blob URL
+    async function getLocalPlayUrl(s){
+      const rec = s && localFileMap.get(s.localPath)
+      if(rec && rec.url) return { url: rec.url, revoke: false }
+      const f = await getLocalFile(s)
+      if(!f) return null
+      return { url: URL.createObjectURL(f), revoke: true }
     }
     async function getLocalLyricText(s){
       const rec = s && localFileMap.get(s.localPath)
       if(!rec) return ''
+      if(rec.lyricText) return rec.lyricText
       try{
         const f = rec.lyricFile || (rec.lyricHandle ? await rec.lyricHandle.getFile() : null)
-        return f ? await f.text() : ''
+        if(!f) return ''
+        return window.XingheLocal && window.XingheLocal.readFileText ? await window.XingheLocal.readFileText(f) : await f.text()
       }catch(e){ return '' }
+    }
+    function playAllLocal(){
+      if(displayLocalSongs.value.length) playSong(displayLocalSongs.value[0], displayLocalSongs.value)
     }
     // 后台逐首读取时长（本地文件读取很快，并发 3 首，避免大曲库卡界面）
     function probeLocalDurations(songs){
@@ -1045,19 +1165,19 @@ const app = createApp({
         while(idx < list.length){
           const s = list[idx++]
           try{
-            const f = await getLocalFile(s)
-            if(!f) continue
-            const url = URL.createObjectURL(f)
+            const play = await getLocalPlayUrl(s)
+            if(!play || !play.url) continue
+            const url = play.url
             const dur = await new Promise(resolve => {
               const a = new Audio()
-              const done = v => { try{ a.removeAttribute('src') }catch(e){} resolve(v) }
+              const done = v => { try{ a.removeAttribute('src'); a.load() }catch(e){} resolve(v) }
               a.preload = 'metadata'
               a.onloadedmetadata = () => done(a.duration)
               a.onerror = () => done(0)
               setTimeout(() => done(0), 4000)
               a.src = url
             })
-            URL.revokeObjectURL(url)
+            if(play.revoke) URL.revokeObjectURL(url)
             if(isFinite(dur) && dur > 0) s.duration = Math.round(dur)
           }catch(e){}
         }
@@ -1345,20 +1465,30 @@ const app = createApp({
       try{
         // ⓪ 本地音乐：直接读终端本地文件播放，断网可用，不走音源解析
         if(s.local){
-          let file = null
-          try{ file = await getLocalFile(s) }catch(e){}
+          let play = null
+          try{ play = await getLocalPlayUrl(s) }catch(e){}
           if(gen !== playGen) return
-          if(!file){
+          // 启动自动扫描可能尚未完成：等待正在进行的扫描，必要时触发一次扫描后再试
+          if(!play && nativeLocal){
+            for(let i = 0; i < 40 && localScanning.value; i++) await new Promise(r => setTimeout(r, 150))
+            if(gen !== playGen) return
+            play = await getLocalPlayUrl(s)
+            if(!play && !localScanning.value){
+              try{ await nativeScanSaved({ silent: true, fallbackPick: false }); play = await getLocalPlayUrl(s) }catch(e){}
+            }
+          }
+          if(gen !== playGen) return
+          if(!play || !play.url){
             giveUpPlayback(s, new Error('本地文件未就绪，请到「本地」页重新扫描音乐文件夹'))
             return
           }
           currentSourceName = '本地文件'
           resolvedQuality.value = (String(s.localPath || '').split('.').pop() || '').toUpperCase() + ' · 本地文件'
-          const url = URL.createObjectURL(file)
-          localObjectUrl = url
+          const url = play.url
+          localObjectUrl = play.revoke ? url : ''
           const r = await tryPlayUrl(url, true)
           if(r === 'ok'){ playingFromCache = false; return }
-          URL.revokeObjectURL(url); localObjectUrl = ''
+          if(play.revoke){ URL.revokeObjectURL(url); localObjectUrl = '' }
           if(r === 'blocked' || r === 'abort') return
           giveUpPlayback(s, new Error(lastErr || '本地文件无法播放（格式可能不受支持）'))
           return
@@ -2083,7 +2213,7 @@ const app = createApp({
       hisView, historySongs, historyPlaylists, clearHistory, removeHistoryPl, fmtDate,
       downloads, dlFilter, filteredDownloads, downloadDir, androidDlName, refreshDownloadDir, chooseDownloadDir, resetDownloadDir, openDownloadDir, retryDownload, downloadAll,
       localSongs, displayLocalSongs, localScanning, localScanMsg, localKeyword, localDirName, localDirInput, localFileInput, localPickerSupported,
-      pickLocalDir, rescanLocal, onLocalFilesChosen, clearLocalLibrary,
+      pickLocalDir, pickLocalFiles, rescanLocal, onLocalFilesChosen, clearLocalLibrary, playAllLocal, localRememberSupported,
       showRecognize, recogState, recogSec, recogLevel, recogMsg, recogResult, recogFileInput,
       openRecognize, closeRecognize, startRecognizeMic, onRecognizeFile, playRecognizedResult, searchRecognizedResult,
       settingGroups, curSetting, builtinSources, onBuiltinSourceChange, themes, theme, curThemeLabel, showAnim, minToTray, quality, dlQuality, desktopLyricOn, desktopLyricSize, desktopLyricColor, lyricColorPresets, desktopLyricOpacity,

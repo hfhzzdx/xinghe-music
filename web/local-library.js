@@ -2,9 +2,10 @@
  * 扫描终端（电脑 / 手机 / 平板）本地音乐文件并离线播放，不走音源解析、不联网。
  * - 支持 File System Access 的浏览器（桌面 Chrome/Edge 等）：选择文件夹后递归扫描，
  *   目录句柄存入 IndexedDB，下次打开自动重新扫描（需浏览器授权时点一次允许）。
- * - 不支持的终端（iOS Safari、部分安卓 WebView 等）：用文件选择器导入文件夹/文件，
- *   本次打开期间可播放；重新打开后需再次导入。
- * 同目录同名 .lrc 歌词文件会被自动匹配。
+ * - 安卓 App（Capacitor）：由原生插件 XingheLocal 通过 SAF 选择音乐文件夹 / 多选导入音频与 .lrc，
+ *   原生递归扫描并持久化目录授权，下次打开自动重扫；音频经本机回环 HTTP 流式播放（支持拖动）。
+ * - 不支持的终端（iOS Safari 等）：用文件选择器导入文件夹/文件，本次打开期间可播放。
+ * 同目录同名 .lrc 歌词文件会被自动匹配（支持 UTF-8 / GBK 歌词文件）。
  */
 (function (global) {
   'use strict'
@@ -126,6 +127,19 @@
     return { songs: sortSongs(songs), files: files, scanned: list.length }
   }
 
+  // 读取文本文件（歌词）：优先严格 UTF-8，失败回退 GBK（大量中文 .lrc 为 GBK/GB2312）
+  async function readFileText(file) {
+    if (!file) return ''
+    try {
+      var buf = await file.arrayBuffer()
+      try { return new TextDecoder('utf-8', { fatal: true }).decode(buf).replace(/^\uFEFF/, '') } catch (e) {}
+      try { return new TextDecoder('gbk').decode(buf).replace(/^\uFEFF/, '') } catch (e2) {}
+      return new TextDecoder('utf-8').decode(buf).replace(/^\uFEFF/, '')
+    } catch (e) {
+      try { return await file.text() } catch (e2) { return '' }
+    }
+  }
+
   function supportsDirectoryPicker() {
     return typeof global.showDirectoryPicker === 'function'
   }
@@ -171,6 +185,8 @@
     isLyricFile: isLyricFile,
     parseFileName: parseFileName,
     songFromPath: songFromPath,
+    sortSongs: sortSongs,
+    readFileText: readFileText,
     scanDirectoryHandle: scanDirectoryHandle,
     scanFileList: scanFileList,
     supportsDirectoryPicker: supportsDirectoryPicker,

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#ffffff">
 <title>星河音乐 · Xinghe Music</title>
-<link rel="stylesheet" href="style.css?v=3.8.3">
+<link rel="stylesheet" href="style.css?v=3.8.4">
 </head>
 <body>
 <div id="app" v-cloak>
@@ -274,22 +274,32 @@
         <div class="local-bar">
           <button class="btn-green" @click="pickLocalDir" :disabled="localScanning">{{ localPickerSupported ? '选择音乐文件夹' : '导入音乐文件夹' }}</button>
           <button class="btn-outline" @click="rescanLocal" :disabled="localScanning">重新扫描</button>
-          <button class="btn-outline" @click="localFileInput && localFileInput.click()" :disabled="localScanning">导入文件</button>
+          <button class="btn-outline" @click="pickLocalFiles" :disabled="localScanning">导入文件</button>
+          <button class="mini-btn" v-if="localSongs.length" @click="playAllLocal">播放全部</button>
           <button class="mini-btn danger" v-if="localSongs.length" @click="clearLocalLibrary">清空本地库</button>
-          <input type="file" ref="localDirInput" webkitdirectory multiple style="display:none" @change="onLocalFilesChosen">
-          <input type="file" ref="localFileInput" multiple accept="audio/*,.flac,.ape,.wma,.mka" style="display:none" @change="onLocalFilesChosen">
+          <input type="file" ref="localDirInput" webkitdirectory multiple accept="audio/*,.lrc,text/plain" style="display:none" @change="onLocalFilesChosen">
+          <input type="file" ref="localFileInput" multiple accept="audio/*,.lrc,text/plain" style="display:none" @change="onLocalFilesChosen">
         </div>
         <div class="set-hint local-hint">
-          扫描这台设备（电脑 / 手机 / 平板）本地的音乐文件，断网也能播，不经过音源解析。同文件夹同名 .lrc 歌词会自动匹配。
-          <span v-if="localPickerSupported">选择文件夹后会记住目录，下次打开自动重新扫描。</span>
+          扫描这台设备（电脑 / 手机 / 平板）本地的音乐文件，断网也能播，不经过音源解析。同文件夹同名 .lrc 歌词会自动匹配（UTF-8 / GBK 均可）。
+          <span v-if="localRememberSupported">选择音乐文件夹后会递归扫描其中的音频与歌词，并记住目录，下次打开自动重新扫描。</span>
           <span v-else>当前浏览器不支持记住文件夹，重新打开后需再次导入。</span>
+          <span v-if="isNativeCap">「导入文件」支持一次多选音频与 .lrc 歌词。</span>
         </div>
         <div class="local-msg" v-if="localScanMsg">{{ localScanMsg }}</div>
+        <div class="local-list-title" v-if="localSongs.length">
+          <span>本地歌曲列表 <em>{{ displayLocalSongs.length }} 首</em>{{ localKeyword.trim() ? ' / 共 ' + localSongs.length + ' 首' : '' }}</span>
+          <span class="local-sort-tip">点击歌曲即可离线播放</span>
+        </div>
         <div class="search-wrap local-search" v-if="localSongs.length">
           <input v-model="localKeyword" class="search-input" placeholder="在本地歌曲中搜索歌名 / 歌手 / 文件夹…" type="search">
         </div>
-        <SongTable v-if="displayLocalSongs.length" :songs="displayLocalSongs" :current="current" :favorites="favorites" :touch="isTouch"
-          @play="playSong" @fav="toggleFav" @download="downloadSong"/>
+        <song-table v-if="displayLocalSongs.length" :songs="displayLocalSongs" :current="current" :favorites="favorites" :touch="isTouch"
+          @play="playSong" @fav="toggleFav" @download="downloadSong"></song-table>
+        <div class="center-hint" v-if="localSongs.length && !displayLocalSongs.length">
+          <div class="hint-emoji small">没有匹配的本地歌曲</div>
+          <p class="hint-sub">换个关键词试试，或清空搜索框查看全部 {{ localSongs.length }} 首</p>
+        </div>
         <div class="center-hint" v-if="!localSongs.length && !localScanning">
           <div class="hint-emoji small">本地库是空的…</div>
           <p class="hint-sub">点「选择音乐文件夹」，选中存放音乐的文件夹即可递归扫描子文件夹</p>
@@ -694,10 +704,10 @@
 </div>
 
 <script src="vendor/vue.global.prod.js"></script>
-<script src="shazam-signature.js?v=3.8.3"></script>
-<script src="recognize.js?v=3.8.3"></script>
-<script src="embedded-api.js?v=3.8.3"></script>
-<script src="local-library.js?v=3.8.3"></script>
-<script src="app.js?v=3.8.3"></script>
+<script src="shazam-signature.js?v=3.8.4"></script>
+<script src="recognize.js?v=3.8.4"></script>
+<script src="embedded-api.js?v=3.8.4"></script>
+<script src="local-library.js?v=3.8.4"></script>
+<script src="app.js?v=3.8.4"></script>
 </body>
 </html>
