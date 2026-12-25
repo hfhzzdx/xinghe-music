@@ -13,6 +13,7 @@ const path = require('path')
 const vm = require('vm')
 const nodeCrypto = require('crypto')
 const nodeZlib = require('zlib')
+const XingheShazam = require(path.join(__dirname, '..', 'web', 'shazam-signature.js'))
 const dns = require('dns')
 const net = require('net')
 
@@ -73,6 +74,72 @@ async function fetchJson(url, opts) {
 const MAX_BODY_BYTES = 2 * 1024 * 1024
 const MAX_SCRIPT_BYTES = 1.5 * 1024 * 1024
 const dnsCache = new Map()
+
+// 听歌识曲对外请求：优先用 HTTPS_PROXY，未配置时直连与常见本机代理端口并行竞速
+const LOCAL_PROXY_PORTS = [10808, 10809, 7890, 1080]
+function shazamProxyFetch(url, opts, proxyUrl) {
+  const proxy = proxyUrl || process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy
+  if (!proxy) return fetch(url, Object.assign({}, opts, { signal: AbortSignal.timeout(20000) }))
+  return new Promise((resolve, reject) => {
+    const pu = new URL(proxy), tu = new URL(url)
+    const req = http.request({
+      host: pu.hostname, port: Number(pu.port) || 80, method: 'CONNECT',
+      path: tu.hostname + ':' + (tu.port || 443), timeout: 8000
+    })
+    req.on('connect', (res, socket) => {
+      if (res.statusCode !== 200) { socket.destroy(); return reject(new Error('代理连接失败 HTTP ' + res.statusCode)) }
+      const tls = require('tls')
+      const secure = tls.connect({ socket, servername: tu.hostname }, () => {
+        const body = String((opts && opts.body) || '')
+        const headers = Object.assign({}, (opts && opts.headers) || {}, {
+          Host: tu.host, 'Content-Length': Buffer.byteLength(body), Connection: 'close'
+        })
+        let lines = ((opts && opts.method) || 'POST') + ' ' + tu.pathname + tu.search + ' HTTP/1.1'
+        for (const k of Object.keys(headers)) lines += '\r\n' + k + ': ' + headers[k]
+        secure.write(lines + '\r\n\r\n' + body)
+      })
+      let raw = Buffer.alloc(0)
+      let settled = false
+      const finish = () => {
+        if (settled) return
+        const idx = raw.indexOf('\r\n\r\n')
+        if (idx < 0) return
+        settled = true
+        const head = raw.slice(0, idx).toString('utf8')
+        const body = raw.slice(idx + 4).toString('utf8')
+        const status = Number((/^HTTP\/[\d.]+ (\d+)/.exec(head) || [])[1]) || 0
+        resolve({ ok: status >= 200 && status < 300, status, json: async () => JSON.parse(body), text: async () => body })
+      }
+      secure.on('data', d => { raw = Buffer.concat([raw, d]) })
+      secure.on('end', () => { finish(); if (!settled) reject(new Error('代理响应异常')) })
+      // 部分代理在响应结束后直接关闭底层 socket，TLS 层会报 bad record mac；已有完整响应时忽略
+      secure.on('error', e => { finish(); if (!settled) reject(e) })
+      secure.setTimeout(15000, () => { finish(); if (!settled) { try { secure.destroy(new Error('识别服务超时')) } catch (e) {} } })
+    })
+    req.on('timeout', () => { try { req.destroy(new Error('代理连接超时')) } catch (e) {} })
+    req.on('error', reject)
+    req.end()
+  })
+}
+async function shazamTransport(url, opts) {
+  const direct = async () => {
+    const r = await fetch(url, Object.assign({}, opts, { signal: AbortSignal.timeout(12000) }))
+    if (!r.ok) throw new Error('HTTP ' + r.status)
+    return r
+  }
+  const viaProxy = async (p) => {
+    const r = await shazamProxyFetch(url, opts, p)
+    if (!r.ok) throw new Error('HTTP ' + r.status)
+    return r
+  }
+  const envProxy = process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy
+  if (envProxy) return await viaProxy(envProxy)
+  try {
+    return await Promise.any([direct(), ...LOCAL_PROXY_PORTS.map(p => viaProxy('http://127.0.0.1:' + p))])
+  } catch (e) {
+    return await direct()
+  }
+}
 
 function readBody(req, maxBytes) {
   maxBytes = maxBytes || MAX_BODY_BYTES
@@ -2016,7 +2083,7 @@ const server = http.createServer(async (req, res) => {
   const q = u.searchParams
 
   try {
-    if (p === '/api/health') return ok(res, { status: 'ok', version: '3.8.2', time: Date.now(), customSources: sourceStore.size, complianceMode: COMPLIANCE_MODE })
+    if (p === '/api/health') return ok(res, { status: 'ok', version: '3.8.3', time: Date.now(), customSources: sourceStore.size, complianceMode: COMPLIANCE_MODE })
 
     if (p === '/api/share') return ok(res, await parseShare(q.get('url') || q.get('text')))
 
@@ -2080,6 +2147,16 @@ const server = http.createServer(async (req, res) => {
       const song = { id: q.get('id') || '', name: q.get('name') || '', artists: q.get('artists') || q.get('artist') || '', platform: q.get('platform') || 'wy', duration: Number(q.get('duration')) || 0 }
       if (!song.name && !song.id) throw new Error('缺少歌曲信息')
       return ok(res, await getLyric(song))
+    }
+
+    // 听歌识曲：接收 16kHz 单声道 PCM（base64），在本机生成指纹后仅向 Shazam 发送峰值指纹
+    if (p === '/api/recognize' && req.method === 'POST') {
+      const body = JSON.parse(await readBody(req, 2 * 1024 * 1024))
+      const pcmBuf = Buffer.from(String(body.pcm || ''), 'base64')
+      if (pcmBuf.length < 4096) throw new Error('录音数据不足，请重新采集')
+      const pcm = new Int16Array(pcmBuf.buffer, pcmBuf.byteOffset, Math.floor(pcmBuf.length / 2))
+      const result = await XingheShazam.recognizePcm(pcm, Number(body.sampleRate) || 16000, Number(body.channels) || 1, shazamTransport)
+      return ok(res, result)
     }
 
     // 浏览器模式歌词文件下载（桌面端/安卓端直接写入本地目录）

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#ffffff">
 <title>星河音乐 · Xinghe Music</title>
-<link rel="stylesheet" href="style.css?v=3.8.2">
+<link rel="stylesheet" href="style.css?v=3.8.3">
 </head>
 <body>
 <div id="app" v-cloak>
@@ -35,6 +35,9 @@
       </div>
       <div class="side-item" :class="{active:tab==='local'}" @click="go('local')" title="本地音乐（扫描本机文件，离线播放）">
         <span class="si-ico">▣</span><span class="si-label">本地</span>
+      </div>
+      <div class="side-item" :class="{active:showRecognize}" @click="openRecognize" title="听歌识曲（麦克风 / 音频文件）">
+        <span class="si-ico">◎</span><span class="si-label">识曲</span>
       </div>
     </nav>
     <div class="side-bottom">
@@ -637,6 +640,40 @@
     </div>
   </div>
 
+  <!-- 听歌识曲 -->
+  <div class="modal-mask" v-if="showRecognize" @click.self="closeRecognize">
+    <div class="modal recog-modal">
+      <span class="modal-x" @click="closeRecognize">✕</span>
+      <h3>听歌识曲</h3>
+      <p class="recog-tip">仅上传音频频谱指纹，不上传原始录音</p>
+      <div class="recog-orb" :class="[recogState]" @click="recogState==='idle'||recogState==='error' ? startRecognizeMic() : null">
+        <span class="recog-orb-icon">◎</span>
+        <span class="recog-orb-ring" v-if="recogState==='recording'"></span>
+      </div>
+      <div class="recog-timer" v-if="recogState==='recording' || recogState==='recognizing'">
+        {{ recogState==='recording' ? ('正在聆听… ' + recogSec + 's') : '正在匹配…' }}
+      </div>
+      <div class="recog-meter" v-if="recogState==='recording'"><span :style="{width: Math.round(recogLevel*100)+'%'}"></span></div>
+      <div class="recog-msg" v-if="recogMsg">{{ recogMsg }}</div>
+      <div class="recog-result" v-if="recogState==='result' && recogResult">
+        <img :src="recogResult.cover" v-if="recogResult.cover" class="recog-cover" alt="">
+        <div class="recog-song">{{ recogResult.title }}</div>
+        <div class="recog-artist">{{ recogResult.artist }}<span v-if="recogResult.album"> · {{ recogResult.album }}</span></div>
+        <div class="recog-actions">
+          <button class="btn-green" @click="playRecognizedResult">播放这首歌</button>
+          <button class="btn-outline" @click="searchRecognizedResult">去搜索</button>
+        </div>
+      </div>
+      <div class="recog-foot" v-if="recogState!=='result'">
+        <button class="btn-green" @click="startRecognizeMic" :disabled="recogState==='recording'||recogState==='recognizing'">
+          {{ recogState==='recording' ? '聆听中…' : (recogState==='recognizing' ? '识别中…' : '开始听歌识曲') }}
+        </button>
+        <button class="btn-outline" @click="recogFileInput && recogFileInput.click()" :disabled="recogState==='recording'||recogState==='recognizing'">从音频文件识别</button>
+        <input type="file" ref="recogFileInput" accept="audio/*,.mp3,.flac,.m4a,.wav,.ogg" style="display:none" @change="onRecognizeFile">
+      </div>
+    </div>
+  </div>
+
   <!-- 首次启动：版权与使用声明 -->
   <div class="legal-mask" v-if="showLegal">
     <div class="legal-modal">
@@ -657,8 +694,10 @@
 </div>
 
 <script src="vendor/vue.global.prod.js"></script>
-<script src="embedded-api.js?v=3.8.2"></script>
-<script src="local-library.js?v=3.8.2"></script>
-<script src="app.js?v=3.8.2"></script>
+<script src="shazam-signature.js?v=3.8.3"></script>
+<script src="recognize.js?v=3.8.3"></script>
+<script src="embedded-api.js?v=3.8.3"></script>
+<script src="local-library.js?v=3.8.3"></script>
+<script src="app.js?v=3.8.3"></script>
 </body>
 </html>

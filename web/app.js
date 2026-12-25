@@ -2,7 +2,7 @@
 const { createApp, ref, computed, onMounted, watch, nextTick } = Vue
 
 // 版本号（发布新版本时与 package.json / 服务端 / 内嵌引擎同步修改）
-const APP_VERSION = '3.8.2'
+const APP_VERSION = '3.8.3'
 // 合规模式：不内置任何音源（含第三方聚合脚本与内置直连源），仅允许用户自行导入合法音源
 const COMPLIANCE_MODE = true
 const UPDATE_MANIFEST_URL = 'https://raw.githubusercontent.com/hfhzzdx/xinghe-music/main/update.json'
@@ -170,6 +170,13 @@ const app = createApp({
       return localSongs.value.filter(x => (x.name + ' ' + x.artists + ' ' + (x.album || '')).toLowerCase().includes(kw))
     })
     const downloadDir = ref('正在获取…')
+    // 听歌识曲（麦克风 / 音频文件 → 指纹匹配）
+    const showRecognize = ref(false)
+    const recogState = ref('idle') // idle | recording | recognizing | result | error
+    const recogSec = ref(10); const recogLevel = ref(0)
+    const recogMsg = ref(''); const recogResult = ref(null)
+    const recogFileInput = ref(null)
+    let recogAbort = false
     // 自定义音源（新增）
     const customSources = ref(loadLS('customSources', []))
     const sourceUrl = ref(''); const sourceMsg = ref(''); const sourceErr = ref(false); const srcImporting = ref(false)
@@ -670,6 +677,88 @@ const app = createApp({
     function openDownloadDir(){
       if(isElectron){ window.desktopAPI.openDownloadDir() }
       else if(isEmbedded){ showToast('文件保存在：' + (downloadDir.value || '下载/星河音乐')) }
+    }
+
+    // ---------- 听歌识曲（仅上传音频指纹，不上传原始录音） ----------
+    function openRecognize(){
+      recogAbort = true
+      showRecognize.value = true; recogState.value = 'idle'
+      recogMsg.value = ''; recogResult.value = null; recogLevel.value = 0; recogSec.value = 10
+    }
+    function closeRecognize(){ recogAbort = true; showRecognize.value = false }
+    async function recognizePcmPayload(pcm){
+      recogState.value = 'recognizing'; recogMsg.value = '正在匹配歌曲…'
+      try{
+        const d = await apiPost('/api/recognize', {
+          pcm: window.XingheRecognize.int16ToBase64(pcm), sampleRate: 16000, channels: 1
+        })
+        if(recogAbort || !showRecognize.value) return
+        if(d.code !== 0) throw new Error(d.message || '识别失败')
+        if(d.data && d.data.matched){
+          recogResult.value = d.data; recogState.value = 'result'; recogMsg.value = ''
+        }else{
+          recogState.value = 'error'; recogMsg.value = '没听出来，请靠近音源或换一段副歌再试'
+        }
+      }catch(e){
+        if(recogAbort || !showRecognize.value) return
+        recogState.value = 'error'; recogMsg.value = (e && (e.message || e.errorMessage)) || '识别失败，请检查网络'
+      }
+    }
+    async function startRecognizeMic(){
+      if(!window.XingheRecognize) return
+      recogAbort = false
+      recogState.value = 'recording'; recogResult.value = null
+      recogMsg.value = '正在聆听周围音乐…'; recogLevel.value = 0; recogSec.value = 10
+      try{
+        const pcm = await window.XingheRecognize.captureMic(10,
+          v => { recogLevel.value = v },
+          s => { recogSec.value = s },
+          () => recogAbort)
+        if(recogAbort || !showRecognize.value) return
+        await recognizePcmPayload(pcm)
+      }catch(e){
+        if(recogAbort || !showRecognize.value) return
+        recogState.value = 'error'; recogMsg.value = (e && e.message) || '无法录音'
+      }
+    }
+    async function onRecognizeFile(ev){
+      const f = ev && ev.target && ev.target.files && ev.target.files[0]
+      if(ev && ev.target) ev.target.value = ''
+      if(!f || !window.XingheRecognize) return
+      recogAbort = false
+      recogState.value = 'recognizing'; recogResult.value = null; recogMsg.value = '正在解析音频…'
+      try{
+        const pcm = await window.XingheRecognize.fileToPcm(f)
+        if(recogAbort || !showRecognize.value) return
+        await recognizePcmPayload(pcm)
+      }catch(e){
+        if(recogAbort || !showRecognize.value) return
+        recogState.value = 'error'; recogMsg.value = (e && e.message) || '文件识别失败'
+      }
+    }
+    function normRecogText(s){ return String(s || '').toLowerCase().replace(/[\s\-_()（）\[\]【】,，.·'"：:]/g, '') }
+    async function playRecognizedResult(){
+      const r = recogResult.value
+      if(!r) return
+      const q = (r.title + ' ' + r.artist).trim()
+      closeRecognize()
+      try{
+        const d = await api('/api/search', { keyword: q, limit: 12, platform: 'all' })
+        const list = (d && d.code === 0 && d.data && d.data.songs) || []
+        const nt = normRecogText(r.title), na = normRecogText(r.artist)
+        const best = list.find(s => normRecogText(s.name) === nt && (!na || normRecogText(s.artists).includes(na) || na.includes(normRecogText(s.artists))))
+          || list.find(s => normRecogText(s.name).includes(nt) || nt.includes(normRecogText(s.name)))
+        if(best){ playSong(best, [best]); showToast('已找到并播放：' + best.name); return }
+      }catch(e){}
+      keyword.value = q; lastKeyword.value = q; searched.value = true; tab.value = 'search'; doSearch()
+      showToast('已为你搜索：' + q)
+    }
+    function searchRecognizedResult(){
+      const r = recogResult.value
+      if(!r) return
+      const q = (r.title + ' ' + r.artist).trim()
+      closeRecognize()
+      keyword.value = q; lastKeyword.value = q; searched.value = true; tab.value = 'search'; doSearch()
     }
 
     // 获取可写入 .lrc 的歌词文本：本地歌曲优先同目录同名 .lrc，否则在线获取；失败返回空串（不影响音频下载）
@@ -1995,6 +2084,8 @@ const app = createApp({
       downloads, dlFilter, filteredDownloads, downloadDir, androidDlName, refreshDownloadDir, chooseDownloadDir, resetDownloadDir, openDownloadDir, retryDownload, downloadAll,
       localSongs, displayLocalSongs, localScanning, localScanMsg, localKeyword, localDirName, localDirInput, localFileInput, localPickerSupported,
       pickLocalDir, rescanLocal, onLocalFilesChosen, clearLocalLibrary,
+      showRecognize, recogState, recogSec, recogLevel, recogMsg, recogResult, recogFileInput,
+      openRecognize, closeRecognize, startRecognizeMic, onRecognizeFile, playRecognizedResult, searchRecognizedResult,
       settingGroups, curSetting, builtinSources, onBuiltinSourceChange, themes, theme, curThemeLabel, showAnim, minToTray, quality, dlQuality, desktopLyricOn, desktopLyricSize, desktopLyricColor, lyricColorPresets, desktopLyricOpacity,
       playMode, playCfg, qualityCfg, qualityLabel, customSources, sourceUrl, sourceMsg, sourceErr, srcImporting, carLyric,
       showLegal, acceptLegal, complianceMode, showUpdate, updateInfo, updateChecking, updateDownloading, updateProgress, updateError, checkUpdate, dismissUpdate, doUpdate, importSourceUrl, onSourceFile, toggleSource, removeSource,

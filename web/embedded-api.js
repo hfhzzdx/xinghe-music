@@ -7,7 +7,7 @@
 (function (global) {
   'use strict'
 
-  const VERSION = '3.8.2'
+  const VERSION = '3.8.3'
   // 合规模式：不加载内置第三方音源，仅允许用户自行导入的合法音源
   const COMPLIANCE_MODE = true
   const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'
@@ -1888,6 +1888,28 @@
       const song = { id: p.id || '', name: p.name || '', artists: p.artists || p.artist || '', platform: p.platform || 'wy', duration: Number(p.duration) || 0 }
       if (!song.name && !song.id) throw new Error('缺少歌曲信息')
       return ok(await getLyric(song))
+    },
+    // 听歌识曲：安卓端走 CapacitorHttp 原生请求绕过 WebView CORS，只上传峰值指纹
+    '/api/recognize': async (p) => {
+      const shazam = globalThis.XingheShazam
+      if (!shazam) throw new Error('指纹模块未加载')
+      const raw = atob(String(p.pcm || ''))
+      const bytes = new Uint8Array(raw.length)
+      for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i) & 255
+      const pcm16 = new Int16Array(bytes.buffer, bytes.byteOffset, Math.floor(bytes.length / 2))
+      const nativeHttp = (globalThis.Capacitor && globalThis.Capacitor.Plugins && globalThis.Capacitor.Plugins.CapacitorHttp)
+        || globalThis.CapacitorHttp
+      if (!nativeHttp || typeof nativeHttp.request !== 'function') throw new Error('当前安卓内核不支持听歌识曲请求')
+      const transport = async (url, opts) => {
+        const res = await nativeHttp.request({
+          url, method: 'POST', headers: opts.headers, data: opts.body,
+          connectTimeout: 15000, readTimeout: 20000
+        })
+        let data = res.data
+        if (typeof data === 'string') { try { data = JSON.parse(data) } catch (e) {} }
+        return { ok: res.status >= 200 && res.status < 300, status: res.status, json: async () => data, text: async () => String(res.data || '') }
+      }
+      return ok(await shazam.recognizePcm(pcm16, Number(p.sampleRate) || 16000, Number(p.channels) || 1, transport))
     },
     '/api/source/fetch': async (p) => {
       const target = p.url
