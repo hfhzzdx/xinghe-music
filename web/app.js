@@ -157,6 +157,18 @@ const app = createApp({
     const historyPlaylists = ref(loadLS('historyPlaylists', []))
     // 下载（新增桌面直接保存）
     const downloads = ref(loadLS('downloads', [])); const dlFilter = ref('all')
+    // 本地音乐库（扫描终端本地文件，离线播放）
+    const localSongs = ref([]); const localScanning = ref(false); const localScanMsg = ref('')
+    const localKeyword = ref(''); const localDirName = ref('')
+    const localDirInput = ref(null); const localFileInput = ref(null)
+    const localPickerSupported = !!(window.XingheLocal && window.XingheLocal.supportsDirectoryPicker())
+    const localFileMap = new Map() // localPath -> {handle|file, lyricHandle|lyricFile}
+    let localRescanTried = false
+    const displayLocalSongs = computed(() => {
+      const kw = localKeyword.value.trim().toLowerCase()
+      if (!kw) return localSongs.value
+      return localSongs.value.filter(x => (x.name + ' ' + x.artists + ' ' + (x.album || '')).toLowerCase().includes(kw))
+    })
     const downloadDir = ref('正在获取…')
     // 自定义音源（新增）
     const customSources = ref(loadLS('customSources', []))
@@ -451,6 +463,7 @@ const app = createApp({
       if(t==='hall' && !hallPlaylists.value.length) loadPlaylists()
       if(t==='rank' && !ranks.value.length) loadRanks()
       if(t==='download') refreshDownloadDir()
+      if(t==='local') ensureLocalLibrary()
     }
     function pickCat(c){hallCat.value=c;showCats.value=false;loadPlaylists()}
 
@@ -524,7 +537,7 @@ const app = createApp({
     function addHistorySong(s){
       if(!s||!s.name)return
       historySongs.value=historySongs.value.filter(x=>!(x.name===s.name&&x.id===s.id))
-      historySongs.value.unshift({id:s.id,name:s.name,artists:s.artists,album:s.album,pic:s.pic,duration:s.duration,platform:s.platform})
+      historySongs.value.unshift({id:s.id,name:s.name,artists:s.artists,album:s.album,pic:s.pic,duration:s.duration,platform:s.platform,local:!!s.local,localPath:s.localPath||''})
       if(historySongs.value.length>200)historySongs.value=historySongs.value.slice(0,200)
       saveLS('historySongs',historySongs.value)
     }
@@ -603,7 +616,7 @@ const app = createApp({
     function toggleFav(s){
       const idx=favorites.value.findIndex(x=>x.name===s.name&&x.id===s.id)
       if(idx>=0){favorites.value.splice(idx,1);showToast('已取消收藏')}
-      else{favorites.value.unshift({id:s.id,name:s.name,artists:s.artists,album:s.album,pic:s.pic,duration:s.duration,platform:s.platform});showToast('已收藏')}
+      else{favorites.value.unshift({id:s.id,name:s.name,artists:s.artists,album:s.album,pic:s.pic,duration:s.duration,platform:s.platform,local:!!s.local,localPath:s.localPath||''});showToast('已收藏')}
       saveLS('favorites',favorites.value)
     }
 
@@ -791,6 +804,122 @@ const app = createApp({
       }}catch(e){}
     }
 
+    // ---------- 本地音乐库（扫描终端本地文件，离线播放；不走音源解析） ----------
+    async function applyLocalScan(result, dirName){
+      localFileMap.clear()
+      result.files.forEach((rec, rel) => localFileMap.set(rel, rec))
+      localSongs.value = result.songs
+      localDirName.value = dirName || ''
+      localScanMsg.value = result.songs.length
+        ? ('共 ' + result.songs.length + ' 首本地歌曲' + (dirName ? ' · ' + dirName : '') + '，断网也可播放')
+        : '没有扫描到音乐文件（支持 mp3 / flac / m4a / aac / ogg / opus / wav 等）'
+      probeLocalDurations(result.songs)
+    }
+    async function scanLocalHandle(handle){
+      localScanning.value = true; localScanMsg.value = '正在扫描本地音乐…'
+      try{
+        const result = await window.XingheLocal.scanDirectoryHandle(handle, n => { localScanMsg.value = '正在扫描本地音乐… 已检查 ' + n + ' 个文件' })
+        await applyLocalScan(result, handle.name || '')
+        if(result.songs.length) showToast('本地音乐扫描完成：' + result.songs.length + ' 首')
+      }catch(e){
+        localScanMsg.value = '扫描失败：' + ((e && e.message) || e)
+      }finally{ localScanning.value = false }
+    }
+    async function pickLocalDir(){
+      if(!window.XingheLocal) return
+      if(!localPickerSupported){ if(localDirInput.value) localDirInput.value.click(); return }
+      try{
+        const handle = await window.showDirectoryPicker()
+        try{ await window.XingheLocal.saveRootHandle(handle) }catch(e){}
+        localRescanTried = true
+        await scanLocalHandle(handle)
+      }catch(e){ if(e && e.name !== 'AbortError') showToast('选择文件夹失败：' + (e.message || e)) }
+    }
+    // 打开本地页/启动时：有已保存目录且已授权则自动重扫；需授权则等用户点「重新扫描」
+    async function ensureLocalLibrary(){
+      if(localRescanTried || localSongs.value.length || !window.XingheLocal) return
+      localRescanTried = true
+      try{
+        const handle = await window.XingheLocal.loadRootHandle()
+        if(!handle) return
+        localDirName.value = handle.name || ''
+        if(await window.XingheLocal.queryPermission(handle) === 'granted') await scanLocalHandle(handle)
+        else localScanMsg.value = '已记住上次的音乐文件夹「' + (handle.name || '') + '」，点「重新扫描」授权后即可离线播放'
+      }catch(e){}
+    }
+    async function rescanLocal(){
+      if(!window.XingheLocal) return
+      try{
+        const handle = await window.XingheLocal.loadRootHandle()
+        if(handle){
+          if(await window.XingheLocal.requestPermission(handle) === 'granted'){ await scanLocalHandle(handle); return }
+          showToast('未获得文件夹读取授权')
+          return
+        }
+      }catch(e){}
+      pickLocalDir()
+    }
+    async function onLocalFilesChosen(ev){
+      const files = ev && ev.target ? ev.target.files : null
+      if(!files || !files.length || !window.XingheLocal) return
+      localScanning.value = true
+      try{
+        const result = window.XingheLocal.scanFileList(files)
+        await applyLocalScan(result, '')
+        if(result.songs.length) showToast('已导入 ' + result.songs.length + ' 首本地歌曲')
+      }finally{
+        localScanning.value = false
+        if(ev.target) ev.target.value = ''
+      }
+    }
+    async function clearLocalLibrary(){
+      localSongs.value = []; localFileMap.clear(); localDirName.value = ''; localScanMsg.value = ''
+      if(window.XingheLocal) await window.XingheLocal.clearRootHandle()
+      showToast('本地音乐库已清空（不删除你的音乐文件）')
+    }
+    async function getLocalFile(s){
+      const rec = s && localFileMap.get(s.localPath)
+      if(!rec) return null
+      if(rec.file) return rec.file
+      if(rec.handle) return await rec.handle.getFile()
+      return null
+    }
+    async function getLocalLyricText(s){
+      const rec = s && localFileMap.get(s.localPath)
+      if(!rec) return ''
+      try{
+        const f = rec.lyricFile || (rec.lyricHandle ? await rec.lyricHandle.getFile() : null)
+        return f ? await f.text() : ''
+      }catch(e){ return '' }
+    }
+    // 后台逐首读取时长（本地文件读取很快，并发 3 首，避免大曲库卡界面）
+    function probeLocalDurations(songs){
+      const list = (songs || []).filter(x => !x.duration)
+      let idx = 0
+      const worker = async () => {
+        while(idx < list.length){
+          const s = list[idx++]
+          try{
+            const f = await getLocalFile(s)
+            if(!f) continue
+            const url = URL.createObjectURL(f)
+            const dur = await new Promise(resolve => {
+              const a = new Audio()
+              const done = v => { try{ a.removeAttribute('src') }catch(e){} resolve(v) }
+              a.preload = 'metadata'
+              a.onloadedmetadata = () => done(a.duration)
+              a.onerror = () => done(0)
+              setTimeout(() => done(0), 4000)
+              a.src = url
+            })
+            URL.revokeObjectURL(url)
+            if(isFinite(dur) && dur > 0) s.duration = Math.round(dur)
+          }catch(e){}
+        }
+      }
+      for(let i = 0; i < 3; i++) worker()
+    }
+
     // ---------- 音频缓存（桌面端/自建服务；缓存命中直接本地播放，未命中再走音源解析） ----------
     function songCacheKey(s){
       if(!s || !s.name) return ''
@@ -840,6 +969,7 @@ const app = createApp({
     let playGen = 0, wantPlaying = false, retryTimer = null
     let loadingMedia = false
     let playingFromCache = false
+    let localObjectUrl = ''
     let currentSourceName = ''
     let lastPos = 0, lastProgressAt = 0
     let pendingSwitchPos = 0
@@ -964,6 +1094,7 @@ const app = createApp({
     }
     function switchSourceForPlay(s, err, resumeAt){
       if(!wantPlaying || !s || current.value !== s) return
+      if(s.local){ giveUpPlayback(s, err || new Error('本地文件播放失败')); return }
       if(retryTimer || loadingMedia) return
       // 当前音源失败/卡顿 → 轮询下一个已启用音源；全部音源都失败才放弃本曲（自动下一首）
       if(playingFromCache){
@@ -996,6 +1127,7 @@ const app = createApp({
       // 立即停掉并卸载旧音频：解析/缓冲新歌期间绝不让上一首继续出声
       // （否则会出现「界面和桌面歌词已切到下一首，声音还在放旧歌，直到新歌解析完才切换」）
       loadingMedia = true
+      if(localObjectUrl){ try{ URL.revokeObjectURL(localObjectUrl) }catch(e){} localObjectUrl = '' }
       try{ audio.pause() }catch(e){}
       try{ audio.removeAttribute('src'); audio.load() }catch(e){}
       playing.value = false
@@ -1051,7 +1183,7 @@ const app = createApp({
           })
         }
         if(gen !== playGen) return 'abort'
-        if(isFinite(gotDur) && gotDur > 0 && gotDur < 60 && (!expectDur || expectDur >= 80)){
+        if(!s.local && isFinite(gotDur) && gotDur > 0 && gotDur < 60 && (!expectDur || expectDur >= 80)){
           try{ audio.pause() }catch(e){}
           try{ audio.removeAttribute('src'); audio.load() }catch(e){}
           lastErr = cacheMode ? '缓存音频不完整' : ('音源仅返回试听片段（' + Math.round(gotDur) + ' 秒）')
@@ -1066,6 +1198,26 @@ const app = createApp({
         return 'ok'
       }
       try{
+        // ⓪ 本地音乐：直接读终端本地文件播放，断网可用，不走音源解析
+        if(s.local){
+          let file = null
+          try{ file = await getLocalFile(s) }catch(e){}
+          if(gen !== playGen) return
+          if(!file){
+            giveUpPlayback(s, new Error('本地文件未就绪，请到「本地」页重新扫描音乐文件夹'))
+            return
+          }
+          currentSourceName = '本地文件'
+          resolvedQuality.value = (String(s.localPath || '').split('.').pop() || '').toUpperCase() + ' · 本地文件'
+          const url = URL.createObjectURL(file)
+          localObjectUrl = url
+          const r = await tryPlayUrl(url, true)
+          if(r === 'ok'){ playingFromCache = false; return }
+          URL.revokeObjectURL(url); localObjectUrl = ''
+          if(r === 'blocked' || r === 'abort') return
+          giveUpPlayback(s, new Error(lastErr || '本地文件无法播放（格式可能不受支持）'))
+          return
+        }
         // ① 先查本地缓存：听过的歌曲直接读取缓存播放，不再从头换源
         if(!isEmbedded && cacheEnabled.value){
           const cacheKey = songCacheKey(s)
@@ -1414,6 +1566,15 @@ const app = createApp({
       if(!s||!s.name){ lyricLoading.value=false; return }
       lyricLoading.value=true
       try{
+        if(s.local){
+          const text = await getLocalLyricText(s)
+          if(rid!==lyricReq) return
+          if(text){
+            lyrics.value = parseLrc(text).map(l=>({t:l.t,text:l.text,trans:''}))
+            publishMedia(true)
+            return
+          }
+        }
         const d=await api('/api/lyric',{id:s.id||'',name:s.name,artists:s.artists||'',platform:s.platform||'wy',duration:s.duration||0})
         if(rid!==lyricReq) return
         if(d.code===0&&d.data){
@@ -1720,7 +1881,7 @@ const app = createApp({
       const saved=loadLS('server','')
       if(saved)serverUrl.value=saved
       applyTheme();checkServer()
-      refreshDownloadDir();syncSources();refreshCacheStats()
+      refreshDownloadDir();syncSources();refreshCacheStats();ensureLocalLibrary()
       // 恢复上次「正在播放」状态（列表、当前歌曲、播放位置、播放模式），默认暂停不自动出声
       if(restorePlayState()) showToast('已恢复上次播放，点击播放继续')
       if(tab.value==='hall') loadPlaylists()
@@ -1776,6 +1937,8 @@ const app = createApp({
       cacheEnabled, cacheMaxMB, cacheStats, cacheUsedText, applyCacheConfig, clearAudioCache, refreshCacheStats,
       hisView, historySongs, historyPlaylists, clearHistory, removeHistoryPl, fmtDate,
       downloads, dlFilter, filteredDownloads, downloadDir, androidDlName, refreshDownloadDir, chooseDownloadDir, resetDownloadDir, openDownloadDir, retryDownload, downloadAll,
+      localSongs, displayLocalSongs, localScanning, localScanMsg, localKeyword, localDirName, localDirInput, localFileInput, localPickerSupported,
+      pickLocalDir, rescanLocal, onLocalFilesChosen, clearLocalLibrary,
       settingGroups, curSetting, builtinSources, onBuiltinSourceChange, themes, theme, curThemeLabel, showAnim, minToTray, quality, dlQuality, desktopLyricOn, desktopLyricSize, desktopLyricColor, lyricColorPresets, desktopLyricOpacity,
       playMode, playCfg, qualityCfg, qualityLabel, customSources, sourceUrl, sourceMsg, sourceErr, srcImporting, carLyric,
       showLegal, acceptLegal, complianceMode, showUpdate, updateInfo, updateChecking, updateDownloading, updateProgress, updateError, checkUpdate, dismissUpdate, doUpdate, importSourceUrl, onSourceFile, toggleSource, removeSource,
