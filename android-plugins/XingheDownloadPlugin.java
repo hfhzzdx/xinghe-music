@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.database.Cursor;
+import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -196,6 +197,8 @@ public class XingheDownloadPlugin extends Plugin {
         }
         final String treeUriStr = call.getString("uri");
         final String effectiveTree = (treeUriStr != null && !treeUriStr.isEmpty()) ? treeUriStr : savedTreeUri();
+        final Double expectDurObj = call.getDouble("duration");
+        final double expectDur = expectDurObj == null ? 0 : expectDurObj;
 
         new Thread(() -> {
             HttpURLConnection conn = null;
@@ -214,6 +217,26 @@ public class XingheDownloadPlugin extends Plugin {
                 String[] saved = saveStream(in, filename, mime, effectiveTree);
                 String savedName = saved[0];
                 String where = saved[1];
+
+                // 试听片段校验：原曲时长正常（≥80 秒或未知）但保存到的音频不足 60 秒 → 判定为试听片段，
+                // 删除刚保存的文件且不写歌词，返回 trial 让前端跳过该音源换下一个
+                boolean isLocalData = dataStr != null && !dataStr.isEmpty();
+                if (!isLocalData) {
+                    long durMs = probeDurationMs(saved[2]);
+                    if (durMs > 0) {
+                        double durSec = durMs / 1000.0;
+                        if (durSec < 60 && (expectDur <= 0 || expectDur >= 80)) {
+                            deleteSaved(saved[2]);
+                            JSObject ret = new JSObject();
+                            ret.put("ok", false);
+                            ret.put("trial", true);
+                            ret.put("duration", Math.round(durSec));
+                            ret.put("error", "音源仅返回试听片段（" + Math.round(durSec) + " 秒）");
+                            finish(call, ret, null);
+                            return;
+                        }
+                    }
+                }
 
                 // 同名 .lrc 歌词与音频保存在同一目录，供本地音乐库扫描时自动匹配
                 String lyricPath = "";
@@ -310,6 +333,37 @@ public class XingheDownloadPlugin extends Plugin {
             where = "下载/" + DEFAULT_SUBDIR;
         }
         return new String[]{savedName, where, uriStr};
+    }
+
+    // 读取刚保存音频的时长（毫秒），失败返回 0（不判定为试听）
+    private long probeDurationMs(String uriStr) {
+        if (uriStr == null || uriStr.isEmpty()) return 0;
+        MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+        try {
+            Uri uri = Uri.parse(uriStr);
+            if ("file".equals(uri.getScheme())) mmr.setDataSource(uri.getPath());
+            else mmr.setDataSource(getContext(), uri);
+            String d = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+            if (d != null && !d.isEmpty()) return Long.parseLong(d);
+        } catch (Exception ignored) {
+        } finally {
+            try { mmr.release(); } catch (Exception ignored) { }
+        }
+        return 0;
+    }
+
+    // 删除刚保存的试听片段文件
+    private void deleteSaved(String uriStr) {
+        if (uriStr == null || uriStr.isEmpty()) return;
+        try {
+            Uri uri = Uri.parse(uriStr);
+            if ("file".equals(uri.getScheme())) {
+                String p = uri.getPath();
+                if (p != null) new File(p).delete();
+            } else {
+                getContext().getContentResolver().delete(uri, null, null);
+            }
+        } catch (Exception ignored) { }
     }
 
     // 查询已保存文件在系统/文件管理器里的真实显示名（MediaStore 与 SAF 文档 URI 均支持 _display_name）

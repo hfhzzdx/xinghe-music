@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#ffffff">
 <title>星河音乐 · Xinghe Music</title>
-<link rel="stylesheet" href="style.css?v=3.8.6">
+<link rel="stylesheet" href="style.css?v=3.8.7">
 </head>
 <body>
 <div id="app" v-cloak>
@@ -36,7 +36,7 @@
       <div class="side-item" :class="{active:tab==='local'}" @click="go('local')" title="本地音乐（扫描本机文件，离线播放）">
         <span class="si-ico">▣</span><span class="si-label">本地</span>
       </div>
-      <div class="side-item" :class="{active:showRecognize}" @click="openRecognize" title="听歌识曲（麦克风 / 音频文件）">
+      <div class="side-item" v-if="!isElectron" :class="{active:showRecognize}" @click="openRecognize" title="听歌识曲（麦克风 / 音频文件）">
         <span class="si-ico">◎</span><span class="si-label">识曲</span>
       </div>
     </nav>
@@ -672,7 +672,7 @@
   </div>
 
   <!-- 听歌识曲 -->
-  <div class="modal-mask" v-if="showRecognize" @click.self="closeRecognize">
+  <div class="modal-mask" v-if="showRecognize && !isElectron" @click.self="closeRecognize">
     <div class="modal recog-modal">
       <span class="modal-x" @click="closeRecognize">✕</span>
       <h3>听歌识曲</h3>
@@ -725,10 +725,10 @@
 </div>
 
 <script src="vendor/vue.global.prod.js"></script>
-<script src="shazam-signature.js?v=3.8.6"></script>
-<script src="recognize.js?v=3.8.6"></script>
-<script src="embedded-api.js?v=3.8.6"></script>
-<script src="local-library.js?v=3.8.6"></script>
-<script src="app.js?v=3.8.6"></script>
+<script src="shazam-signature.js?v=3.8.7"></script>
+<script src="recognize.js?v=3.8.7"></script>
+<script src="embedded-api.js?v=3.8.7"></script>
+<script src="local-library.js?v=3.8.7"></script>
+<script src="app.js?v=3.8.7"></script>
 </body>
 </html>
