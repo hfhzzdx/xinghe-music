@@ -8,6 +8,7 @@ const path = require('path')
 const fs = require('fs')
 const { spawn } = require('child_process')
 const net = require('net')
+const { probeAudioDuration } = require('./audio-duration')
 let tray = null
 let trayTipShown = false
 
@@ -556,7 +557,7 @@ ipcMain.handle('open-download-dir', async () => {
 
 // 真实下载：主进程 fetch 音频直链（或接收本地文件内容）并写入指定目录，同时保存同名 .lrc 歌词
 ipcMain.handle('save-download', async (e, task) => {
-  const { url, name, artists, quality, raw, filename, lyricText } = task || {}
+  const { url, name, artists, quality, raw, filename, lyricText, duration } = task || {}
   const isLocalRaw = raw != null
   if (!isLocalRaw && (!url || !/^https?:\/\//i.test(url))) throw new Error('无效下载链接')
   const dir = readPref().downloadDir || defaultDownloadDir()
@@ -597,6 +598,12 @@ ipcMain.handle('save-download', async (e, task) => {
         buf = await fetchBuf(fresh.data.url)
       }
       if (buf.length < 1024) throw new Error('下载内容过小')
+      // 试听片段校验：原曲时长正常（≥80 秒或未知）但实际音频不足 60 秒 → 判定为试听，不写盘，交由前端换下一个音源
+      const gotDur = probeAudioDuration(buf)
+      const expectDur = Number(duration) || 0
+      if (gotDur && gotDur > 0 && gotDur < 60 && (!expectDur || expectDur >= 80)) {
+        return { ok: false, trial: true, duration: Math.round(gotDur), error: '音源仅返回试听片段（' + Math.round(gotDur) + ' 秒）' }
+      }
     }
     fs.writeFileSync(file, buf)
     // 同名 .lrc 歌词与音频保存在同一目录，本地音乐库扫描时会自动匹配

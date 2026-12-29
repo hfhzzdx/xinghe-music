@@ -2,7 +2,7 @@
 const { createApp, ref, computed, onMounted, watch, nextTick } = Vue
 
 // 版本号（发布新版本时与 package.json / 服务端 / 内嵌引擎同步修改）
-const APP_VERSION = '3.8.6'
+const APP_VERSION = '3.8.7'
 // 合规模式：不内置任何音源（含第三方聚合脚本与内置直连源），仅允许用户自行导入合法音源
 const COMPLIANCE_MODE = true
 const UPDATE_MANIFEST_URL = 'https://raw.githubusercontent.com/hfhzzdx/xinghe-music/main/update.json'
@@ -706,8 +706,9 @@ const app = createApp({
       else if(isEmbedded){ showToast('文件保存在：' + (downloadDir.value || '下载/星河音乐')) }
     }
 
-    // ---------- 听歌识曲（仅上传音频指纹，不上传原始录音） ----------
+    // ---------- 听歌识曲（仅上传音频指纹，不上传原始录音；仅手机端/浏览器提供，桌面端已移除入口避免白屏） ----------
     function openRecognize(){
+      if(isElectron){ showToast('听歌识曲请在手机端使用（桌面版暂不支持）'); return }
       recogAbort = true
       showRecognize.value = true; recogState.value = 'idle'
       recogMsg.value = ''; recogResult.value = null; recogLevel.value = 0; recogSec.value = 10
@@ -732,7 +733,7 @@ const app = createApp({
       }
     }
     async function startRecognizeMic(){
-      if(!window.XingheRecognize) return
+      if(isElectron || !window.XingheRecognize) return
       recogAbort = false
       recogState.value = 'recording'; recogResult.value = null
       recogMsg.value = '正在聆听周围音乐…'; recogLevel.value = 0; recogSec.value = 10
@@ -751,7 +752,7 @@ const app = createApp({
     async function onRecognizeFile(ev){
       const f = ev && ev.target && ev.target.files && ev.target.files[0]
       if(ev && ev.target) ev.target.value = ''
-      if(!f || !window.XingheRecognize) return
+      if(isElectron || !f || !window.XingheRecognize) return
       recogAbort = false
       recogState.value = 'recognizing'; recogResult.value = null; recogMsg.value = '正在解析音频…'
       try{
@@ -968,13 +969,50 @@ const app = createApp({
       showToast('已清空' + (status === 'done' ? '已完成' : '失败') + '记录（不删除已下载的文件）')
     }
 
+    function dlLyricQuery(s){
+      return 'id='+encodeURIComponent(s.id||'')+'&name='+encodeURIComponent(s.name)+'&artists='+encodeURIComponent(s.artists||'')+'&duration='+encodeURIComponent(s.duration||0)+'&platform='+encodeURIComponent(s.platform==='local'?'wy':(s.platform||'wy'))
+    }
+    // 把解析出的直链交给桌面主进程 / 安卓原生插件保存；返回 { ok, path, trial, duration, error, ... }
+    async function trySaveFromUrl(item, s, d, lyricText, quality, fresh, useKey){
+      if(isElectron){
+        item.statusText = '正在下载…'; saveLS('downloads', downloads.value)
+        return await window.desktopAPI.saveDownload({
+          url:d.data.url, name:s.name, artists:s.artists, id:s.id||'', platform:s.platform||'wy',
+          quality:d.data.quality||quality, lyricText, filename:'', raw:null, duration:s.duration||0
+        })
+      }
+      const plugin = nativeDownloadPlugin()
+      if(!plugin || typeof plugin.download !== 'function') throw new Error('当前客户端版本不支持下载，请安装新版 APK')
+      const realQ = d.data.quality || quality
+      const ext = /flac|ape|wav|lossless/i.test(realQ) ? '.flac' : '.mp3'
+      const safe = String(s.name||'歌曲').replace(/[\\/:*?"<>|]/g,'_')
+      const artist = String(s.artists||s.artist||'').replace(/[\\/:*?"<>|]/g,'_').slice(0,40)
+      const filename = (artist ? artist + ' - ' : '') + safe + ext
+      const mime = ext === '.flac' ? 'audio/flac' : 'audio/mpeg'
+      const lyricFilename = filename.replace(/\.[^.]+$/, '') + '.lrc'
+      const payload = { url:d.data.url, filename, mime, lyricText, lyricFilename, duration:s.duration||0 }
+      item.statusText = '正在下载…'; saveLS('downloads', downloads.value)
+      let res
+      try{
+        res = await plugin.download(payload)
+      }catch(err1){
+        if(fresh) throw err1
+        // 直链可能过期（410），强制刷新当前音源直链后重试一次
+        let d2 = null
+        try{
+          d2 = await api('/api/url',{id:s.id,name:s.name,artists:s.artists,album:s.album,duration:s.duration,platform:s.platform,quality,refresh:'1',use:useKey||''})
+        }catch(e2){}
+        if(!d2 || d2.code!==0 || !d2.data || !d2.data.url) throw err1
+        res = await plugin.download(Object.assign({}, payload, { url:d2.data.url }))
+      }
+      if(res && res.ok){ res.path = res.path || filename; return res }
+      return res || { ok:false, error:'保存失败' }
+    }
     async function saveDownloadTask(item){
       const quality = item.quality
       const s = { id: item.id || '', name: item.name || '', artists: item.artists || '', album: item.album || '', platform: item.platform || 'wy', duration: item.duration || 0, local: !!item.local, localPath: item.localPath || '' }
       try{
-        const use = buildUseList().join(',')
-        item.statusText = '解析音源…'; saveLS('downloads',downloads.value)
-        // 歌词与音源并行获取，不额外增加批量下载耗时
+        // 歌词与音源解析并行获取，不额外增加批量下载耗时
         const lyricPromise = fetchDownloadLyric(s).catch(()=> '')
         let localFile = null, localRaw = null, localFilename = ''
         if(s.local){
@@ -983,69 +1021,101 @@ const app = createApp({
           localFilename = localFile.name
           localRaw = await localFile.arrayBuffer()
         }
-        const d = localFile
-          ? { code:0, data:{ url:'', quality:'' } }
-          : await api('/api/url',{id:s.id||'',name:s.name,artists:s.artists||'',album:s.album||'',duration:s.duration||0,platform:s.platform||'wy',quality,use})
-        if(d.code!==0||(!localFile && !d.data.url))throw new Error(d.message||'无法解析链接')
         const lyricText = await lyricPromise
-        if(isElectron){
-          item.statusText = '正在下载…'; saveLS('downloads', downloads.value)
-          const res=await window.desktopAPI.saveDownload({
-            url:d.data.url,name:s.name,artists:s.artists,id:s.id||'',platform:s.platform||'wy',
-            quality:d.data.quality||quality,lyricText,filename:localFilename,raw:localRaw
-          })
-          if(res.ok){
-            item.status='done';item.statusText='已完成';item.path=res.path;item.lyric=res.lyricOk?'yes':'no';item.lyricPath=res.lyricPath||''
-            registerDlName(res.path, s.name, s.artists)
-          }
-          else{item.status='error';item.statusText=res.error||'保存失败'}
-        }else if(isEmbedded){
-          const plugin = nativeDownloadPlugin()
-          if(!plugin || typeof plugin.download !== 'function') throw new Error('当前客户端版本不支持下载，请安装新版 APK')
-          const realQ = localFile ? (/flac|ape|wav|lossless/i.test(localFilename) ? 'flac' : 'mp3') : (d.data.quality || quality)
-          const ext = /flac|ape|wav|lossless/i.test(realQ) ? '.flac' : '.mp3'
-          const safe = String(s.name||'歌曲').replace(/[\\/:*?"<>|]/g,'_')
-          const artist = String(s.artists||s.artist||'').replace(/[\\/:*?"<>|]/g,'_').slice(0,40)
-          const filename = localFilename || ((artist ? artist + ' - ' : '') + safe + ext)
-          const mime = ext === '.flac' ? 'audio/flac' : 'audio/mpeg'
-          const lyricFilename = filename.replace(/\.[^.]+$/, '') + '.lrc'
-          const payload = {url:d.data.url, filename, mime, lyricText, lyricFilename}
-          if(localRaw) payload.data = arrayBufferToDataUrl(localRaw, mime)
-          item.statusText = '正在下载…'
-          let res
-          try{
-            res = await plugin.download(payload)
-          }catch(err1){
-            if(localFile) throw err1
-            // 直链可能过期（410），强制刷新重新解析后重试一次
-            const d2 = await api('/api/url',{id:s.id||'',name:s.name,artists:s.artists||'',album:s.album||'',duration:s.duration||0,platform:s.platform||'wy',quality,refresh:'1',use})
-            if(d2.code!==0 || !d2.data || !d2.data.url) throw err1
-            res = await plugin.download(Object.assign({}, payload, {url:d2.data.url}))
-          }
-          if(res && res.ok){
-            item.status='done';item.statusText='已完成'
-            item.path = res.path || filename
-            item.lyric = res.lyricOk ? 'yes' : 'no'
-            item.lyricPath = res.lyricPath || ''
-            item.href = ''
-            registerDlName(item.path, s.name, s.artists)
-          }else throw new Error('保存失败')
-        }else{
-          // 浏览器模式：生成下载链接，由用户确认保存位置
-          const lyricQuery = 'id='+encodeURIComponent(s.id||'')+'&name='+encodeURIComponent(s.name)+'&artists='+encodeURIComponent(s.artists||'')+'&duration='+encodeURIComponent(s.duration||0)+'&platform='+encodeURIComponent(s.platform==='local'?'wy':(s.platform||'wy'))
-          if(localFile){
+
+        // ⓪ 本地歌曲导出：保存原文件，不走音源解析/试听校验
+        if(localFile){
+          if(isElectron){
+            item.statusText = '正在下载…'; saveLS('downloads', downloads.value)
+            const res = await window.desktopAPI.saveDownload({
+              url:'', name:s.name, artists:s.artists, quality, lyricText, filename:localFilename, raw:localRaw, duration:s.duration||0
+            })
+            if(res && res.ok){
+              item.status='done';item.statusText='已完成';item.path=res.path;item.lyric=res.lyricOk?'yes':'no';item.lyricPath=res.lyricPath||''
+              registerDlName(res.path, s.name, s.artists)
+            }else{item.status='error';item.statusText=(res && res.error)||'保存失败'}
+          }else if(isEmbedded){
+            const plugin = nativeDownloadPlugin()
+            if(!plugin || typeof plugin.download !== 'function') throw new Error('当前客户端版本不支持下载，请安装新版 APK')
+            const mime = /flac|ape|wav|lossless/i.test(localFilename) ? 'audio/flac' : 'audio/mpeg'
+            const payload = { url:'', filename:localFilename, mime, lyricText, lyricFilename:localFilename.replace(/\.[^.]+$/, '') + '.lrc', duration:s.duration||0, data:arrayBufferToDataUrl(localRaw, mime) }
+            item.statusText = '正在下载…'; saveLS('downloads', downloads.value)
+            const res = await plugin.download(payload)
+            if(res && res.ok){
+              item.status='done';item.statusText='已完成'
+              item.path = res.path || localFilename
+              item.lyric = res.lyricOk ? 'yes' : 'no'
+              item.lyricPath = res.lyricPath || ''
+              item.href = ''
+              registerDlName(item.path, s.name, s.artists)
+            }else{item.status='error';item.statusText=(res && res.error)||'保存失败'}
+          }else{
             const objUrl = URL.createObjectURL(localFile)
             const a=document.createElement('a');a.href=objUrl;a.download=localFilename;document.body.appendChild(a);a.click();a.remove()
             setTimeout(()=>URL.revokeObjectURL(objUrl), 60000)
-          }else{
-            item.href='/api/download?'+lyricQuery+'&quality='+encodeURIComponent(quality)+'&use='+encodeURIComponent(use)
-            const a=document.createElement('a');a.href=item.href;a.download=s.name;document.body.appendChild(a);a.click();a.remove()
+            if(lyricText){
+              const a2=document.createElement('a');a2.href='/api/lyric/download?'+dlLyricQuery(s);a2.download=s.name+'.lrc';document.body.appendChild(a2);a2.click();a2.remove()
+            }
+            item.status='done';item.statusText='点击下载';item.lyric=lyricText?'yes':'no'
           }
+          saveLS('downloads', downloads.value)
+          return
+        }
+
+        // ① 浏览器模式：只生成下载链接，由浏览器确认保存（无法在本地校验音频时长）
+        if(!isElectron && !isEmbedded){
+          const use = buildUseList().join(',')
+          item.statusText = '解析音源…'; saveLS('downloads', downloads.value)
+          const d = await api('/api/url',{id:s.id,name:s.name,artists:s.artists,album:s.album,duration:s.duration,platform:s.platform,quality,use})
+          if(!d || d.code!==0 || !d.data || !d.data.url) throw new Error((d && d.message) || '无法解析链接')
+          const lyricQuery = dlLyricQuery(s)
+          item.href='/api/download?'+lyricQuery+'&quality='+encodeURIComponent(quality)+'&use='+encodeURIComponent(use)
+          const a=document.createElement('a');a.href=item.href;a.download=s.name;document.body.appendChild(a);a.click();a.remove()
           if(lyricText){
             const a2=document.createElement('a');a2.href='/api/lyric/download?'+lyricQuery;a2.download=s.name+'.lrc';document.body.appendChild(a2);a2.click();a2.remove()
           }
           item.status='done';item.statusText='点击下载';item.lyric=lyricText?'yes':'no'
+          saveLS('downloads', downloads.value)
+          return
         }
+
+        // ② 桌面端 / 安卓端：按启用的音源逐个尝试；音源只返回试听片段（时长不足 60 秒）时丢弃并换下一个音源
+        let plan = buildSourcePlan()
+        if(!plan.length && !COMPLIANCE_MODE) plan = [{ use: buildUseList().join(','), name: '全部音源' }]
+        if(!plan.length) throw new Error('未启用任何音源：合规模式已关闭内置音源，请在「音源管理」导入并启用合法音源')
+        let lastErr = '', trialOnly = true
+        for(let si = 0; si < plan.length; si++){
+          const cur = plan[si]
+          item.statusText = plan.length > 1 ? ('尝试音源 ' + (si + 1) + '/' + plan.length + '：' + cur.name) : '解析音源…'
+          saveLS('downloads', downloads.value)
+          let d
+          try{
+            d = await api('/api/url',{id:s.id,name:s.name,artists:s.artists,album:s.album,duration:s.duration,platform:s.platform,quality,use:cur.use,refresh:si > 0 ? '1' : ''})
+          }catch(e){ lastErr = errMsg(e) || '网络异常'; trialOnly = false; continue }
+          if(!d || d.code!==0 || !d.data || !d.data.url){ lastErr = (d && d.message) || '无法解析下载链接'; trialOnly = false; continue }
+          let res
+          try{ res = await trySaveFromUrl(item, s, d, lyricText, quality, si > 0, cur.use) }
+          catch(e){ lastErr = errMsg(e) || '下载失败'; trialOnly = false; continue }
+          if(res && res.ok){
+            item.status='done';item.statusText='已完成'
+            item.path = res.path || ''
+            item.lyric = res.lyricOk ? 'yes' : 'no'
+            item.lyricPath = res.lyricPath || ''
+            item.href = ''
+            if(item.path) registerDlName(item.path, s.name, s.artists)
+            saveLS('downloads', downloads.value)
+            return
+          }
+          if(res && res.trial){
+            lastErr = res.error || '音源仅返回试听片段，未下载完整歌曲'
+            continue
+          }
+          lastErr = (res && (res.error || res.message)) || '下载失败'
+          trialOnly = false
+        }
+        if(!lastErr) lastErr = '所有已启用音源均无法下载完整歌曲'
+        else if(trialOnly) lastErr += '，未下载完整歌曲'
+        throw new Error(lastErr)
       }catch(e){
         item.status='error';item.statusText=errMsg(e) || '下载失败';item.err=item.statusText
       }

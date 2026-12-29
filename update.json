@@ -1,17 +1,17 @@
 {
-  "latest": "3.8.6",
+  "latest": "3.8.7",
   "minVersion": "3.3.0",
-  "notes": "v3.8.6 下载队列管理与本地扫描修复（Windows + Android）\n\n• 新增下载队列管理：批量歌曲先全部加入队列并按顺序逐首下载，显示当前下载歌曲与队列剩余数量\n• 支持暂停队列 / 继续下载；退出或重启后保留队列，中断任务标记「已暂停」，点「继续下载」接着下剩余歌曲\n• 每个任务支持删除（已完成 / 失败 / 排队）、取消当前下载、失败重试；新增清空已完成 / 清空失败记录\n• 修复下载后本地扫描歌曲名与艺术家颠倒：新下载统一按「歌手 - 歌名」命名，并自动按下载记录纠正旧版安卓下载文件的显示\n• 下载页各标签显示对应数量\n• 双端版本同步 3.8.6",
-  "published": "2026-12-25",
+  "notes": "v3.8.7 下载试听片段修复与桌面端识曲调整（Windows + Android）\n\n• 桌面版移除听歌识曲入口（桌面端 Electron 下音频采集/解码会导致白屏且无法返回识别结果）；听歌识曲保留在安卓端与网页版\n• 修复下载保存 30 / 45 秒试听歌曲的问题：下载按已启用音源顺序逐个尝试，保存前/后校验音频实际时长；若原曲时长正常（≥80 秒或未知）而音频不足 60 秒，判定为试听片段并丢弃，自动换下一个音源\n• 桌面端写入前解析音频时长（MP3 / FLAC / M4A / OGG / WAV），试听片段不写盘；安卓端原生下载后校验，试听片段立即删除且不保存歌词\n• 所有音源均只返回试听片段时任务标记失败并提示「音源仅返回试听片段，未下载完整歌曲」，不再保存试听文件\n• 下载状态显示正在尝试的音源序号 / 名称；直链过期刷新重试保持不变\n• 双端版本同步 3.8.7",
+  "published": "2026-12-28",
   "windows": {
-    "version": "3.8.6",
-    "url": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.8.6/XingheMusic-3.8.6-win-x64.exe",
-    "portableUrl": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.8.6/XingheMusic-3.8.6-win-x64-portable.zip",
-    "sha256": "771d4cf88af44b0a302f6acc5557babf4cb9ce2ceb2e2faeef707ed95d453e64"
+    "version": "3.8.7",
+    "url": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.8.7/XingheMusic-3.8.7-win-x64.exe",
+    "portableUrl": "https://github.com/hfhzzdx/xinghe-music/releases/download/v3.8.7/XingheMusic-3.8.7-win-x64-portable.zip",
+    "sha256": "de5243449c09e730f9970975fdcaf62a713035e03c64f77fedb8c909283f5d8d"
   },
   "android": {
-    "version": "3.8.6",
-    "url": "https://github.com/hfhzzdx/xinghe-music-android/releases/download/v3.8.6/XingheMusic-3.8.6-android-arm64.apk",
-    "sha256": "722ee704bdf6ec3ae2740cc4cee54178f535b70137bdd980d37f2243b469e6da"
+    "version": "3.8.7",
+    "url": "https://github.com/hfhzzdx/xinghe-music-android/releases/download/v3.8.7/XingheMusic-3.8.7-android-arm64.apk",
+    "sha256": "8cc3a23e7c990c6371b31cf065a5e6fab49d5a8c7353a5d19b85bc3bb2f1e39b"
   }
 }
