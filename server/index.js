@@ -314,6 +314,21 @@ function isJunkSong(t) {
   if (JUNK_SONG_RE.test(text) || JUNK_BRACKET_RE.test(text)) return true
   return String(t.artists || '').split('/').some(a => JUNK_ARTIST_RE.test(a))
 }
+// 搜索分类：original=原曲（默认，沿用上面的去噪）；accompaniment=伴奏（只留伴奏类）；all=全部（仅滤明显噪音）
+const ACCOMPANIMENT_RE = /(伴奏|消音|karaoke|ktv|instrumental|minus\s*one|off\s*vocal|backing\s*track)/i
+const SEARCH_NOISE_RE = /(试听|铃声|片段|高潮版)/i
+function normSearchCategory(c) { return (c === 'accompaniment' || c === 'all') ? c : 'original' }
+function isAccompanimentSong(t) {
+  const text = String(t.name || '') + ' ' + String(t.album || '') + ' ' + String(t.artists || '')
+  return ACCOMPANIMENT_RE.test(text)
+}
+function keepByCategory(s, category) {
+  const cat = normSearchCategory(category)
+  if (cat === 'original') return !isJunkSong(s) && !isAccompanimentSong(s) // 补滤 instrumental 等原去噪词表未覆盖的伴奏词
+  const text = String(s.name || '') + ' ' + String(s.album || '')
+  if (SEARCH_NOISE_RE.test(text)) return false
+  return cat === 'all' ? true : isAccompanimentSong(s)
+}
 function dedupeSongs(list) {
   const seen = new Set(); const out = []
   for (const s of list) {
@@ -383,7 +398,7 @@ async function wySearchRaw(keyword, limit, type, offset) {
   throw lastErr || new Error('网易搜索暂不可用')
 }
 // QQ 音乐搜索兜底（网易接口被限流/校验时保证搜索可用）
-async function qqSearchSongs(keyword, limit) {
+async function qqSearchSongs(keyword, limit, category) {
   limit = Math.min(Number(limit) || 20, 50)
   let list = []
   // 优先走新版 musicu 搜索接口（旧 client_search_cp 偶发返回空内容）
@@ -410,26 +425,22 @@ async function qqSearchSongs(keyword, limit) {
       duration: Number(s.interval) || 0,
       pic: (s.album && s.album.mid) ? ('https://y.gtimg.cn/music/photo_new/T002R300x300M000' + s.album.mid + '.jpg') : ''
     }
-  }).filter(s => s.id && s.name && !isJunkSong(s))
+  }).filter(s => s.id && s.name && keepByCategory(s, category))
   return { platform: 'qq', keyword, songs: dedupeSongs(songs).slice(0, limit) }
 }
-async function wySearch(keyword, limit, keepJunk) {
+async function wySearch(keyword, limit, category) {
   limit = Math.min(Number(limit) || 20, 50)
-  const fetchN = keepJunk ? limit : Math.min(50, limit * 2 + 10)
+  const fetchN = Math.min(50, limit * 2 + 10)
   const first = await wySearchRaw(keyword, fetchN, 1, 0)
-  let songs = (first.r.songs || []).map(mapWyAny)
-  if (!keepJunk) {
-    songs = songs.filter(s => !isJunkSong(s))
-    // 过滤后数量偏少时再补一页（最多两页），尽量给出足够的干净结果
-    if (songs.length < Math.min(limit, 12)) {
-      try {
-        const d2 = await wySearchRaw(keyword, 50, 1, fetchN)
-        songs = songs.concat((d2.r.songs || []).map(mapWyAny).filter(s => !isJunkSong(s)))
-      } catch (e) { /* 补页失败忽略 */ }
-    }
-    songs = dedupeSongs(songs)
+  let songs = (first.r.songs || []).map(mapWyAny).filter(s => keepByCategory(s, category))
+  // 过滤后数量偏少时再补一页（最多两页），尽量给出足够的结果（伴奏类结果更稀疏，尤其需要补页）
+  if (songs.length < Math.min(limit, 12)) {
+    try {
+      const d2 = await wySearchRaw(keyword, 50, 1, fetchN)
+      songs = songs.concat((d2.r.songs || []).map(mapWyAny).filter(s => keepByCategory(s, category)))
+    } catch (e) { /* 补页失败忽略 */ }
   }
-  return { platform: 'wy', keyword, songs: songs.slice(0, limit) }
+  return { platform: 'wy', keyword, songs: dedupeSongs(songs).slice(0, limit) }
 }
 
 // 歌单搜索（网易云 type=1000，双接口互备）
@@ -537,14 +548,15 @@ function qishuiMapCarPlaylist(it) {
     description: b.desc || ''
   }
 }
-async function qishuiSearchSongs(keyword, limit) {
+async function qishuiSearchSongs(keyword, limit, category) {
   limit = Math.min(Number(limit) || 20, 50)
   const out = []; let cursor = '0'
-  for (let i = 0; i < 3 && out.length < limit; i++) {
+  const maxPages = normSearchCategory(category) === 'accompaniment' ? 5 : 3
+  for (let i = 0; i < maxPages && out.length < limit; i++) {
     const pg = await qishuiCarSearchPage('track', keyword, cursor)
     for (const it of pg.data) {
       const s = qishuiMapCarTrack(it)
-      if (s && s.id && s.name && !isJunkSong(s)) out.push(s)
+      if (s && s.id && s.name && keepByCategory(s, category)) out.push(s)
     }
     if (!pg.hasMore || !pg.nextCursor || pg.nextCursor === cursor) break
     cursor = pg.nextCursor
@@ -1095,13 +1107,16 @@ function interleaveMany(lists) {
   for (let i = 0; i < n; i++) for (const a of lists) { if (a && a[i]) out.push(a[i]) }
   return out
 }
-async function allSearch(keyword, limit, platform) {
+async function allSearch(keyword, limit, platform, category) {
   const lim = Math.min(Number(limit) || 20, 50)
   const pf = (platform === 'qq' || platform === 'wy' || platform === 'qishui') ? platform : 'all'
+  const cat = normSearchCategory(category)
+  // 伴奏模式自动补「伴奏」：各平台默认把原曲排前面，只过滤不补词时伴奏召回太少
+  const kw = (cat === 'accompaniment' && !ACCOMPANIMENT_RE.test(keyword)) ? (keyword + ' 伴奏') : keyword
   const [wyR, qqR, qsR] = await Promise.allSettled([
-    (pf === 'qq' || pf === 'qishui') ? Promise.resolve(null) : wySearch(keyword, lim),
-    (pf === 'wy' || pf === 'qishui') ? Promise.resolve(null) : qqSearchSongs(keyword, lim),
-    (pf === 'wy' || pf === 'qq') ? Promise.resolve(null) : qishuiSearchSongs(keyword, lim)
+    (pf === 'qq' || pf === 'qishui') ? Promise.resolve(null) : wySearch(kw, lim, cat),
+    (pf === 'wy' || pf === 'qishui') ? Promise.resolve(null) : qqSearchSongs(kw, lim, cat),
+    (pf === 'wy' || pf === 'qq') ? Promise.resolve(null) : qishuiSearchSongs(kw, lim, cat)
   ])
   const wySongs = (wyR.status === 'fulfilled' && wyR.value && wyR.value.songs) || []
   const qqSongs = (qqR.status === 'fulfilled' && qqR.value && qqR.value.songs) || []
@@ -1115,7 +1130,7 @@ async function allSearch(keyword, limit, platform) {
     const err = pf === 'wy' ? wyR.reason : (pf === 'qq' ? qqR.reason : (pf === 'qishui' ? qsR.reason : (wyR.reason || qqR.reason || qsR.reason)))
     throw new Error('搜索服务暂不可用：' + ((err && err.message) || '网络异常'))
   }
-  return { platform: pf, keyword, songs }
+  return { platform: pf, keyword, category: cat, songs }
 }
 async function allPlaylistSearch(keyword, limit, platform) {
   const lim = Math.min(Number(limit) || 20, 50)
@@ -2107,7 +2122,7 @@ const server = http.createServer(async (req, res) => {
       if (!keyword) throw new Error('缺少搜索关键词')
       const type = q.get('type') || 'song'
       if (type === 'playlist') return ok(res, await allPlaylistSearch(keyword, q.get('limit'), q.get('platform')))
-      return ok(res, await allSearch(keyword, q.get('limit'), q.get('platform')))
+      return ok(res, await allSearch(keyword, q.get('limit'), q.get('platform'), q.get('category')))
     }
 
     if (p === '/api/toplist') {

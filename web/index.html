@@ -71,6 +71,9 @@
         <div class="source-tabs">
           <span v-for="p in searchPlatforms" :key="p.key" :class="{on: searchPlatform===p.key}" @click="searchPlatform=p.key">{{ p.label }}</span>
         </div>
+        <div class="source-tabs category-tabs" v-if="searchView==='song'">
+          <span v-for="c in searchCategories" :key="c.key" :class="{on: searchCategory===c.key}" @click="switchSearchCategory(c.key)">{{ c.label }}</span>
+        </div>
         <div v-if="!searched" class="center-hint">
           <div class="hint-emoji">搜我所想～～ 😊</div>
           <div class="import-box">

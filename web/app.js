@@ -102,6 +102,12 @@ const app = createApp({
       { key: 'qq', label: 'QQ音乐' },
       { key: 'qishui', label: '汽水音乐' }
     ]
+    const searchCategory = ref('original')
+    const searchCategories = [
+      { key: 'original', label: '原曲' },
+      { key: 'accompaniment', label: '伴奏' },
+      { key: 'all', label: '全部' }
+    ]
     const displaySearchSongs = computed(() => searchPlatform.value === 'all' ? searchResults.value : searchResults.value.filter(s => (s.platform || 'wy') === searchPlatform.value))
     const displaySearchPlaylists = computed(() => searchPlatform.value === 'all' ? searchPlaylists.value : searchPlaylists.value.filter(s => (s.platform || 'wy') === searchPlatform.value))
     const shareUrl = ref(''); const importMsg = ref(''); const importErr = ref(false)
@@ -503,7 +509,7 @@ const app = createApp({
       try{
         // 聚合搜索：歌曲（内置网易源）与列表并行搜索
         const [songRes, plRes] = await Promise.all([
-          api('/api/search',{q:kw,limit:30,source:'all',platform:'all'}).catch(e=>({code:-1,message:'连接服务失败'})),
+          api('/api/search',{q:kw,limit:30,source:'all',platform:'all',category:searchCategory.value}).catch(e=>({code:-1,message:'连接服务失败'})),
           api('/api/search',{q:kw,type:'playlist',limit:30,platform:'all'}).catch(()=>({code:-1}))
         ])
         if(seq!==searchSeq) return
@@ -514,6 +520,11 @@ const app = createApp({
         if(seq===searchSeq){showToast('连接服务失败');serverOk.value=false}
       }
       finally{ if(seq===searchSeq) searching.value=false }
+    }
+    function switchSearchCategory(c){
+      if(searchCategory.value===c) return
+      searchCategory.value=c
+      if(keyword.value.trim()) doSearch()
     }
     function onKeywordInput(e){
       const kw = String((e && e.target ? e.target.value : keyword.value) || '').trim()
@@ -2462,7 +2473,7 @@ const app = createApp({
 
     return {
       appVersion: APP_VERSION, tab, go, searchView, keyword, lastKeyword, searched, searching, searchResults, searchPlaylists,
-      searchPlatform, searchPlatforms, displaySearchSongs, displaySearchPlaylists,
+      searchPlatform, searchPlatforms, searchCategory, searchCategories, switchSearchCategory, displaySearchSongs, displaySearchPlaylists,
       shareUrl, importMsg, importErr, importing, showImportModal, toast, platformLabel,
       hallSort, hallCat, hallPlatform, hallPlatforms, switchHallPlatform, hallPlaylists, showCats, hallLoading, categories, pickCat,
       ranks, curRank, rankSongs, rankPlatform, rankPlatforms, switchRankPlatform, rankGroups, favView, favorites, savedPlaylists,
